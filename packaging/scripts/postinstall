@@ -1,0 +1,135 @@
+#!/bin/sh
+# Postinstall of DroidYard's PKG. Installer runs it as root after the payload is
+# laid down. It does three things and nothing else:
+#
+#   1. Links /usr/local/bin/droidyard to the installed binary.
+#   2. Writes the logged-in user's LaunchAgent, ~/Library/LaunchAgents/
+#      com.droidyard.agent.plist. It runs `droidyard serve` with the defaults
+#      (127.0.0.1:9001, data folder ~/Library/Application Support/DroidYard)
+#      and logs to ~/Library/Logs/DroidYard.log.
+#   3. Loads that agent into the user's GUI session with launchctl.
+#
+# It never touches the data folder (~/Library/Application Support/DroidYard).
+# The server creates and owns that folder.
+#
+# Installer passes: $1 package path, $2 install location, $3 target volume
+# ("/" when installing onto the running system). On any other volume nothing is
+# linked or loaded.
+#
+# DROIDYARD_INSTALL_ROOT is for the test suite only. It moves every system and
+# user path under that folder, so a test never writes to /Library, /usr/local or
+# a real home. Installer never sets it.
+set -u
+
+LABEL="com.droidyard.agent"
+APP_DIR="/Library/Application Support/DroidYard"
+BIN="$APP_DIR/droidyard"
+LINK="/usr/local/bin/droidyard"
+
+PREFIX="${DROIDYARD_INSTALL_ROOT:-}"
+TARGET="${3:-/}"
+if [ "$TARGET" != "/" ]; then
+    echo "DroidYard: installed onto $TARGET. launchd is left alone."
+    exit 0
+fi
+
+if [ ! -f "$PREFIX$BIN" ]; then
+    echo "DroidYard postinstall: binary missing at $PREFIX$BIN" >&2
+    exit 1
+fi
+chmod 755 "$PREFIX$BIN"
+
+# 1. The CLI link. A regular file that someone else put at the link path is kept.
+mkdir -p "$PREFIX/usr/local/bin"
+if [ -e "$PREFIX$LINK" ] && [ ! -L "$PREFIX$LINK" ]; then
+    echo "DroidYard: $LINK exists and is not a symlink. Left in place." >&2
+else
+    ln -sfn "$BIN" "$PREFIX$LINK"
+fi
+
+# 2. The LaunchAgent belongs to the logged-in console user.
+user=$(stat -f%Su /dev/console 2>/dev/null || true)
+case "$user" in
+    ""|root|loginwindow|_mbsetupuser)
+        echo "DroidYard: no user is logged in, so the LaunchAgent was not installed."
+        echo "DroidYard: log in and run the installer again to start the server at login."
+        exit 0
+        ;;
+esac
+uid=$(id -u "$user" 2>/dev/null || true)
+if [ -z "$uid" ]; then
+    echo "DroidYard: no user id for $user. LaunchAgent not installed." >&2
+    exit 0
+fi
+
+if [ -n "$PREFIX" ]; then
+    home="$PREFIX/Users/$user"
+else
+    home=$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)
+    [ -n "$home" ] || home="/Users/$user"
+fi
+
+root=0
+if [ "$(id -u)" = 0 ]; then root=1; fi
+
+# Creates a folder that did not exist, owned by the user. Existing folders are
+# never changed.
+ensure_dir() {
+    if [ ! -d "$1" ]; then
+        mkdir -p "$1" || return 1
+        if [ "$root" = 1 ]; then chown "$user" "$1"; fi
+    fi
+}
+
+agents="$home/Library/LaunchAgents"
+logs="$home/Library/Logs"
+log="$logs/DroidYard.log"
+plist="$agents/$LABEL.plist"
+
+ensure_dir "$agents" || { echo "DroidYard: cannot create $agents" >&2; exit 1; }
+ensure_dir "$logs" || { echo "DroidYard: cannot create $logs" >&2; exit 1; }
+
+# Write to a temporary file in the same folder, check it, then move it into place.
+tmp=$(mktemp "$agents/.$LABEL.XXXXXX") || { echo "DroidYard: cannot write the LaunchAgent" >&2; exit 1; }
+cat > "$tmp" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$BIN</string>
+        <string>serve</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>$log</string>
+    <key>StandardErrorPath</key>
+    <string>$log</string>
+</dict>
+</plist>
+EOF
+if ! plutil -lint "$tmp" >/dev/null; then
+    rm -f "$tmp"
+    echo "DroidYard: the generated LaunchAgent is not a valid plist (home folder $home?). Not loaded." >&2
+    exit 1
+fi
+chmod 644 "$tmp"
+if [ "$root" = 1 ]; then chown "$user" "$tmp"; fi
+mv -f "$tmp" "$plist"
+
+# 3. Load it. Bootout first, so an upgrade stops the old server before the new
+# one starts. RunAtLoad starts the server on bootstrap.
+launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
+launchctl bootstrap "gui/$uid" "$plist" || echo "DroidYard: launchctl could not load $plist. Log in again, or run: launchctl bootstrap gui/$uid $plist" >&2
+launchctl enable "gui/$uid/$LABEL" 2>/dev/null || true
+
+exit 0
