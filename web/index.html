@@ -939,6 +939,7 @@
 .meta.offline { color: var(--red); }
 .dot.none { background: var(--grey); }
 .dot.wait { background: var(--amber); }
+.ssh-status-label.warn { color: var(--amber); }
 .field-error { color: var(--red); font-size: 13px; line-height: 1.4; margin: 0; }
 .field-hint { color: var(--muted); font-size: 13px; line-height: 1.4; margin: 10px 0 0; }
 .dy-narrow { width: 180px; max-width: 100%; }
@@ -1030,6 +1031,8 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
 .activity-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .activity-row td .badge { white-space: nowrap; }
 .activity-detail > td { padding-top: 0; }
+/* The MDM cell's profile name is cut at the column edge, not at the .mdm-url max width (the table is fixed-width). */
+.vm-table .mdm-url { max-width: 100%; }
 .activity-output { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Monaco, monospace; font-size: 12px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; color: var(--text); }
 </style>
 </head>
@@ -1085,7 +1088,7 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
         <div class="table-wrap" id="deviceScroll">
           <table class="vm-table" id="deviceTable">
             <colgroup id="deviceCols"><col data-col="name"><col data-col="state"><col data-col="port"><col data-col="internet"><col data-col="image"><col data-col="profile"><col data-col="serial"><col data-col="management"><col data-col="timer"><col data-col="lastRun"><col data-col="actions"></colgroup>
-            <thead id="deviceHead"><tr><th class="pin-l" data-sort="name">Name</th><th data-sort="state">State</th><th data-sort="port">Port</th><th data-sort="internet">Internet</th><th data-sort="image">Image</th><th data-sort="profile">Profile</th><th data-sort="serial">Serial</th><th data-sort="management">Management</th><th data-sort="timer">Timer</th><th data-sort="lastRun">Last run</th><th class="pin-r">Actions</th></tr></thead>
+            <thead id="deviceHead"><tr><th class="pin-l" data-sort="name">Name</th><th data-sort="state">State</th><th data-sort="port">Port</th><th data-sort="internet">Internet</th><th data-sort="image">Image</th><th data-sort="profile">Profile</th><th data-sort="serial">Serial</th><th data-sort="management">MDM</th><th data-sort="timer">Timer</th><th data-sort="lastRun">Last run</th><th class="pin-r">Actions</th></tr></thead>
             <tbody id="deviceRows"></tbody>
           </table>
         </div>
@@ -1291,7 +1294,7 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
   <div id="tab-config" class="tab">
     <div class="panel collapsible" id="panel-setup-wizard">
       <h2>Setup Wizard</h2>
-      <p class="muted">Check your Mac and the Android SDK tools, see the storage, download a system image, and create a first device.</p>
+      <p class="muted">Choose the storage folders, check your Mac and the Android SDK tools, download a system image, and create a first device.</p>
       <div class="actions">
         <button type="button" id="launchWizardBtn" class="ghost">🚀 Launch Setup Wizard</button>
       </div>
@@ -2121,8 +2124,8 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
         <button type="button" id="wizClose" class="ghost" data-close="setupWizardModal" style="padding: 4px 10px; font-size: 16px; line-height: 1;" aria-label="Close" title="Close">×</button>
       </div>
       <div class="stepper" id="wizSteps" style="display: flex; justify-content: space-between; gap: 8px; position: relative;">
-        <div class="wizard-step-indicator step-indicator active" data-step="1" role="button" tabindex="0">1. Environment</div>
-        <div class="wizard-step-indicator step-indicator" data-step="2" role="button" tabindex="0">2. Storage</div>
+        <div class="wizard-step-indicator step-indicator active" data-step="1" role="button" tabindex="0">1. Storage</div>
+        <div class="wizard-step-indicator step-indicator" data-step="2" role="button" tabindex="0">2. Environment</div>
         <div class="wizard-step-indicator step-indicator" data-step="3" role="button" tabindex="0">3. Download images</div>
         <div class="wizard-step-indicator step-indicator" data-step="4" role="button" tabindex="0">4. First device</div>
         <div class="wizard-step-indicator step-indicator" data-step="5" role="button" tabindex="0">5. Review</div>
@@ -2138,42 +2141,8 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
       <p id="wizTaskError" class="banner bad hidden" role="alert" style="margin-bottom: 16px;"></p>
 
       <div id="wizStep1" class="wizard-step">
-        <h4 style="margin: 0 0 10px; font-size: 16px;">Your Mac and the Android SDK</h4>
-        <p class="muted" style="margin-bottom: 18px; font-size: 13.5px;">DroidYard runs Android virtual devices with Google's emulator. It needs the emulator and the platform tools.</p>
-        <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px;">
-          <div style="margin-bottom: 12px;">
-            <div style="font-weight: 600; font-size: 14px;">This Mac</div>
-            <div id="wizHostStatus" class="muted" style="font-size: 12.5px;">Checking…</div>
-          </div>
-          <div style="padding-top: 12px; border-top: 1px solid var(--border); margin-bottom: 12px;">
-            <div style="font-weight: 600; font-size: 14px;"><span id="wizEmulatorDot" class="dot none"></span> Emulator</div>
-            <div id="wizEmulatorStatus" class="muted" style="font-size: 12.5px;">Checking…</div>
-          </div>
-          <div style="padding-top: 12px; border-top: 1px solid var(--border);">
-            <div style="font-weight: 600; font-size: 14px;"><span id="wizToolsDot" class="dot none"></span> Platform tools</div>
-            <div id="wizToolsStatus" class="muted" style="font-size: 12.5px;">Checking…</div>
-          </div>
-          <div style="display: flex; gap: 8px; align-items: center; margin-top: 14px;">
-            <button type="button" id="wizInstallToolsBtn" class="ghost" style="font-size: 12px;" disabled>Install Android SDK</button>
-            <span id="wizActionMsg" class="err hidden" role="alert"></span>
-          </div>
-        </div>
-
-        <h4 style="margin: 22px 0 10px; font-size: 16px;">Extra features</h4>
-        <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px;">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
-            <div>
-              <div style="font-weight: 600; font-size: 14px;">Agentic AI</div>
-              <div class="muted" style="font-size: 12.5px;">Shows the settings for AI agents that lease temporary devices.</div>
-            </div>
-            <label class="radio"><span class="toggle"><input type="checkbox" id="wizShowAgent" aria-label="Display agentic AI features"><span class="slider"></span></span></label>
-          </div>
-        </div>
-      </div>
-
-      <div id="wizStep2" class="wizard-step" style="display: none;">
         <h4 style="margin: 0 0 10px; font-size: 16px;">Storage</h4>
-        <p class="muted" style="margin-bottom: 18px; font-size: 13.5px;">System images and devices are large. Keep them on a volume with plenty of free space. Leave a folder empty to use its default.</p>
+        <p class="muted" style="margin-bottom: 18px; font-size: 13.5px;">Choose where the Android SDK and your virtual devices are kept. The next step installs the SDK tools into the SDK folder, so set it here first. System images and devices are large: keep them on a volume with plenty of free space. Leave a folder empty to use its default.</p>
         <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px;">
           <div style="margin-bottom: 12px;">
             <div style="font-size: 12.5px; font-weight: 600; color: var(--muted);">DroidYard data folder</div>
@@ -2198,6 +2167,45 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
         <div id="wizStorageRestart" class="hidden" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px;">
           <p id="wizStorageNote" class="field-hint hidden" style="margin: 0;"></p>
           <button type="button" id="wizRestartBtn" class="ghost">Restart server now</button>
+        </div>
+      </div>
+
+      <div id="wizStep2" class="wizard-step" style="display: none;">
+        <h4 style="margin: 0 0 10px; font-size: 16px;">Your Mac and the Android SDK</h4>
+        <p class="muted" style="margin-bottom: 18px; font-size: 13.5px;">DroidYard runs Android virtual devices with Google's emulator. It needs the emulator and the platform tools, installed into the SDK folder you chose in the Storage step.</p>
+        <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px;">
+          <div style="margin-bottom: 12px;">
+            <div style="font-weight: 600; font-size: 14px;">This Mac</div>
+            <div id="wizHostStatus" class="muted" style="font-size: 12.5px;">Checking…</div>
+          </div>
+          <div style="padding-top: 12px; border-top: 1px solid var(--border); margin-bottom: 12px;">
+            <div style="font-weight: 600; font-size: 14px;"><span id="wizEmulatorDot" class="dot none"></span> Emulator</div>
+            <div id="wizEmulatorStatus" class="muted" style="font-size: 12.5px;">Checking…</div>
+          </div>
+          <div style="padding-top: 12px; border-top: 1px solid var(--border);">
+            <div style="font-weight: 600; font-size: 14px;"><span id="wizToolsDot" class="dot none"></span> Platform tools</div>
+            <div id="wizToolsStatus" class="muted" style="font-size: 12.5px;">Checking…</div>
+          </div>
+          <div id="wizEnvRestart" class="hidden" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px;">
+            <p id="wizEnvRestartText" class="banner warn" role="status" style="margin: 0;"></p>
+            <button type="button" id="wizEnvRestartBtn" class="ghost">Restart server now</button>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center; margin-top: 14px;">
+            <button type="button" id="wizInstallToolsBtn" class="ghost" style="font-size: 12px;" disabled>Install Android SDK</button>
+            <span id="wizActionMsg" class="err hidden" role="alert"></span>
+          </div>
+          <p id="wizEnvError" class="banner bad hidden" role="alert" style="margin-top: 14px;"></p>
+        </div>
+
+        <h4 style="margin: 22px 0 10px; font-size: 16px;">Extra features</h4>
+        <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+            <div>
+              <div style="font-weight: 600; font-size: 14px;">Agentic AI</div>
+              <div class="muted" style="font-size: 12.5px;">Shows the settings for AI agents that lease temporary devices.</div>
+            </div>
+            <label class="radio"><span class="toggle"><input type="checkbox" id="wizShowAgent" aria-label="Display agentic AI features"><span class="slider"></span></span></label>
+          </div>
         </div>
       </div>
 
@@ -2232,7 +2240,7 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
         <p id="wizDevStatus" class="field-hint" role="status"></p>
         <div class="actions" style="margin-top: 14px;">
           <button type="button" id="wizCreateBtn" disabled>Create Device</button>
-          <button type="button" id="wizImagesLink" class="ghost">Install an image first</button>
+          <button type="button" id="wizImagesLink" class="ghost">Download an image first</button>
         </div>
       </div>
 
@@ -2262,9 +2270,6 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
           </div>
         </div>
         <p id="wizCompleteError" class="banner bad hidden" role="alert"></p>
-        <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
-          <button type="button" id="wizDashboardBtn" class="ghost big" style="padding: 10px 20px;">Go to the Dashboard</button>
-        </div>
       </div>
     </div>
 
@@ -2483,11 +2488,47 @@ function storageNoteText(info, restartNeeded) {
   return parts.join(' ');
 }
 
-// wizardStorageNoteText is the note under the Setup Wizard storage fields. While the server restarts it says so;
-// otherwise it is storageNoteText.
-function wizardStorageNoteText(info, restartNeeded, restarting) {
+// wizardStorageNoteText is the note under the Setup Wizard storage fields. While the server restarts it says so.
+// When Next has already warned about the pending restart (warned), it is wizardRestartWarningText, with any
+// rejected-folder error in front. Otherwise it is storageNoteText.
+function wizardStorageNoteText(info, restartNeeded, restarting, warned) {
   if (restarting) return 'Restarting the server…';
+  if (restartNeeded && warned) {
+    const err = avdErrorText(info);
+    return (err !== '' ? err + ' ' : '') + wizardRestartWarningText(info);
+  }
   return storageNoteText(info, restartNeeded);
+}
+
+// wizardRestartWarningText is the Storage step warning that Next shows while a restart is pending. It names the SDK
+// folder in use, because that is where the SDK would install if the user continues without restarting.
+function wizardRestartWarningText(info) {
+  const active = info && typeof info.sdkPath === 'string' ? info.sdkPath : '';
+  return 'You have not restarted the server yet. The Android SDK would be installed in the old folder (' + active + '). Click Restart server now, or click Next again to continue anyway.';
+}
+
+// wizardNextDecision says what Next does on the Storage step. With a restart pending and no warning yet for this
+// state, it saves and warns and stays on the step. Otherwise it continues: no restart pending, or the warning is
+// already on screen for these folders.
+function wizardNextDecision(restartNeeded, warned) {
+  return restartNeeded && !warned ? 'save-and-warn' : 'continue';
+}
+
+// wizardRestartSignature identifies the storage state a restart warning was shown for: the two fields and the saved
+// and in-use folders. Any change to them makes the warning stale, so the next Next warns again.
+function wizardRestartSignature(info, sdkField, avdField) {
+  const i = info || {};
+  const field = v => (v == null ? '' : String(v));
+  return JSON.stringify([field(sdkField), field(avdField), i.sdkSavedPath, i.sdkPath, i.avdSavedPath, i.avdPath]);
+}
+
+// wizardEnvWarningText is the banner above Install Android SDK on the Environment step. While a saved SDK folder waits
+// for a restart, the install would go to the folder in use, so it names that folder. Otherwise it is ''.
+// sdkRestartText is the same test the Configuration pane uses: it is non-empty only when a saved folder differs from the one in use.
+function wizardEnvWarningText(info) {
+  if (sdkRestartText(info) === '') return '';
+  const active = info && typeof info.sdkPath === 'string' ? info.sdkPath : '';
+  return 'The server still uses ' + active + '. Restart it first (Storage step) or the SDK installs there.';
 }
 
 // folderFieldChanged says whether a folder field asks for another folder than the one in use. An empty field means
@@ -2511,6 +2552,11 @@ function wizardRestartNeeded(info, sdkField, avdField) {
   const avdSaved = typeof info.avdSavedPath === 'string' ? info.avdSavedPath : '';
   const avdActive = typeof info.avdPath === 'string' ? info.avdPath : '';
   return avdErrorText(info) === '' && folderFieldChanged(avd, avdSaved, avdActive);
+}
+
+// wizardFinishDisabled says whether Complete setup is disabled: while a server restart or a save of the setup runs.
+function wizardFinishDisabled(restarting, completing) {
+  return !!restarting || !!completing;
 }
 
 // escapeHtml makes any text safe to place in HTML text or a quoted attribute.
@@ -2691,29 +2737,40 @@ function internetCell(device) {
   return cell;
 }
 
-// managementCell is the Management column. The probe's detail text goes in the title, ahead of the stale note.
+// managementCell is the MDM column. The probe's detail text goes in the title, ahead of the stale note.
+// enrolling is an enrollment in progress: amber, and never stale, because it is live work, not a last known value.
+// none keeps its red text and shows the detail too (for example why an enrollment did not finish).
+// Enrolled gets a second line with the enrollment profile name (device.enrollProfile), as Tart Oven's MDM column
+// does. It is shown only for a fresh probe, so a stopped device stays one line high. Empty name: no second line.
 function managementCell(device) {
   const v = probeValue(device, 'management');
-  const detail = v === 'managed' ? String(device.status.managementDetail || '') : '';
-  const cell = v === 'managed' ? { text: 'Managed', tone: 'ok', title: detail }
-    : v === 'none' ? { text: 'Not managed', tone: 'bad', title: '' }
+  const known = v === 'managed' || v === 'enrolling' || v === 'none';
+  const detail = known ? String(device.status.managementDetail || '') : '';
+  const cell = v === 'managed' ? { text: 'Enrolled', tone: 'ok', title: detail }
+    : v === 'enrolling' ? { text: 'Enrolling', tone: 'warn', title: detail }
+    : v === 'none' ? { text: 'Not enrolled', tone: 'bad', title: detail }
     : { text: '-', tone: '', title: '' };
-  if (probeStale(device)) { cell.stale = true; cell.title = staleTitle(cell.title); }
+  if (probeStale(device) && v !== 'enrolling') { cell.stale = true; cell.title = staleTitle(cell.title); }
+  const profile = String(device.enrollProfile || '');
+  if (v === 'managed' && profile && !probeStale(device)) cell.sub = { text: profile, title: profile };
   return cell;
 }
 
-// channelLine is the plan for one Internet or Management cell, drawn in Tart Oven's channelBadge look: a
-// dot, then a label. ok is green, bad is red, and anything else (a missing value) is grey. A stale cell
-// gets the last-known class, which fades it. deviceRow draws the plan with statusLineNode.
+// channelLine is the plan for one Internet or MDM cell, drawn in Tart Oven's channelBadge look: a
+// dot, then a label. ok is green, bad is red, warn is amber (work in progress), and anything else (a missing
+// value) is grey. A stale cell gets the last-known class, which fades it. A cell with a sub line (MDM's profile
+// name) carries it as sub. deviceRow draws the plan with statusLineNode.
 function channelLine(cell) {
   const tone = cell.tone || '';
-  return {
+  const line = {
     wrapper: 'access-line' + (cell.stale ? ' last-known' : ''),
     title: cell.title || null,
-    dot: 'ssh-dot ' + (tone === 'ok' ? 'green' : tone === 'bad' ? 'red' : 'grey'),
+    dot: 'ssh-dot ' + (tone === 'ok' ? 'green' : tone === 'bad' ? 'red' : tone === 'warn' ? 'amber' : 'grey'),
     label: cell.text,
-    labelClass: 'ssh-status-label ' + (tone === 'ok' ? 'ok' : tone === 'bad' ? 'bad' : 'muted'),
+    labelClass: 'ssh-status-label ' + (tone === 'ok' ? 'ok' : tone === 'bad' ? 'bad' : tone === 'warn' ? 'warn' : 'muted'),
   };
+  if (cell.sub) line.sub = cell.sub;
+  return line;
 }
 
 // deviceSortValue is the comparable value of one column; null sorts last.
@@ -2726,7 +2783,7 @@ function deviceSortValue(device, key, stops) {
     case 'profile': return String(device.profile || '');
     case 'serial': return device.serial ? String(device.serial).toLowerCase() : null;
     case 'internet': return probeRank(probeValue(device, 'internet'), ['yes', 'no']);
-    case 'management': return probeRank(probeValue(device, 'management'), ['managed', 'none']);
+    case 'management': return probeRank(probeValue(device, 'management'), ['enrolling', 'managed', 'none']);
     case 'timer': return timeMs(stops && stops.get(device.name));
     case 'lastRun': return timeMs(device.lastRun);
     default: return null;
@@ -3475,7 +3532,7 @@ function ownerStatusText(info) {
   const x = info || {};
   if (typeof x.ownerSummary === 'string') return x.ownerSummary.trim() || 'Owner state unknown';
   if (!Array.isArray(x.owners)) return 'Owner state unknown';
-  return ownersText(x.owners) ? 'Managed. The owner lines are below.' : 'Not managed';
+  return ownersText(x.owners) ? 'Enrolled. The owner lines are below.' : 'Not enrolled';
 }
 
 // ---- Enrollment: Manager for Android checks (node-tested) ----
@@ -4941,12 +4998,15 @@ function timerTd(d) {
   return el('td', { class: 'mono nowrap timer-cell', text: stopAt ? fmtRemaining(stopAt) : '-', 'data-device': d.name, 'data-stop': stopAt, 'data-state': d.state });
 }
 
-// statusLineNode draws a channelLine plan: the wrapper (with its title), a dot, and a label.
+// statusLineNode draws a channelLine plan: the wrapper (with its title), a dot, and a label. A plan with a sub
+// line (the MDM profile name) puts that line under the label, in mono, truncated (the .mdm-url style).
 function statusLineNode(line) {
-  return el('div', { class: line.wrapper, title: line.title }, [
+  const row = el('div', { class: line.wrapper, title: line.title }, [
     el('span', { class: line.dot }),
     el('span', { class: line.labelClass, text: line.label }),
   ]);
+  if (!line.sub) return row;
+  return el('div', {}, [row, el('div', { class: 'mdm-url', title: line.sub.title, text: line.sub.text })]);
 }
 
 function deviceRow(d) {
@@ -4985,7 +5045,7 @@ function deviceRow(d) {
     title: 'Device details', 'aria-label': 'Details for ' + d.name,
     on: { click: e => openDeviceInfo(d, e.currentTarget) },
   });
-  // Internet and Management are dot-and-label lines (channelLine). A device with no status at all keeps a plain dash.
+  // Internet and MDM are dot-and-label lines (channelLine). A device with no status at all keeps a plain dash.
   const statusTd = cell => el('td', { class: 'nowrap' }, [
     d.status ? statusLineNode(channelLine(cell)) : el('span', { class: 'muted', text: cell.text }),
   ]);
@@ -6907,19 +6967,18 @@ const wizard = {
   storageShown: { sdk: '', avd: '' }, // the folders the storage fields last showed
   savingStorage: false,
   restarting: false,                  // true while the Restart server now button restarts the server
+  restartWarnedSig: '',               // wizardRestartSignature of the storage state Next last warned about; '' for none
 };
 
-// WIZARD_RESTART_LOCKED are the controls a server restart from the Storage step disables, so the wizard stays on that
-// step until the new server answers. Finish and Dashboard are not here: renderWizard sets them, and a restart only holds them off.
-const WIZARD_RESTART_LOCKED = ['wizPrevBtn', 'wizNextBtn', 'wizSkipBtn', 'wizClose', 'wizRestartBtn', 'wizSdkPathInput', 'wizAvdPathInput'];
+// WIZARD_RESTART_LOCKED are the controls a server restart disables, so the wizard stays on the step it was on until
+// the new server answers. Complete setup is not here: wizardApplyRestartLock sets it from wizardFinishDisabled.
+const WIZARD_RESTART_LOCKED = ['wizPrevBtn', 'wizNextBtn', 'wizSkipBtn', 'wizClose', 'wizRestartBtn', 'wizEnvRestartBtn', 'wizSdkPathInput', 'wizAvdPathInput'];
 
-// wizardApplyRestartLock sets the locked controls from wizard.restarting. renderWizard calls it last.
+// wizardApplyRestartLock sets the locked controls from wizard.restarting, and Complete setup from both flags on every
+// call, so the button is re-enabled when a restart ends. renderWizard calls it last.
 function wizardApplyRestartLock() {
   WIZARD_RESTART_LOCKED.forEach(id => { $(id).disabled = wizard.restarting; });
-  if (wizard.restarting) {
-    $('wizFinishBtn').disabled = true;
-    $('wizDashboardBtn').disabled = true;
-  }
+  $('wizFinishBtn').disabled = wizardFinishDisabled(wizard.restarting, wizard.completing);
 }
 
 function wizardIsShown() {
@@ -6970,6 +7029,7 @@ function openWizard(opener, step) {
   ['wizDevNameError', 'wizDevImageError', 'wizSdkPathError', 'wizAvdPathError'].forEach(id => setFieldError(id, ''));
   showMsg($('wizStorageError'), '');
   wizard.storageDirty = false;
+  wizard.restartWarnedSig = ''; // a reopened wizard warns again on its next Next
   showMsg($('wizServerError'), '');
   showMsg($('wizCompleteError'), '');
   $('wizDevStatus').textContent = '';
@@ -7049,11 +7109,20 @@ function renderWizard() {
   $('wizDataPath').textContent = s ? s.path : (wizard.checkError ? 'Unknown' : 'Checking…');
   wizardFillStorage();
   setTone($('wizStorageStatus'), wizard.checkError ? { text: 'Could not check storage. ' + wizard.checkError, tone: 'red' } : wizardStorageStatus(s));
+  renderWizardEnvironment();
 
   renderWizardDevice();
   renderWizardDownload();
   renderWizardReview(wizardToolsReady(p), !!failed);
   wizardApplyRestartLock();
+}
+
+// renderWizardEnvironment shows the restart banner above Install Android SDK while a saved SDK folder waits for a
+// restart, so the install is not sent to the old folder. It hides as soon as the server uses the saved folder.
+function renderWizardEnvironment() {
+  const text = wizardEnvWarningText(model.info);
+  $('wizEnvRestartText').textContent = text;
+  $('wizEnvRestart').classList.toggle('hidden', text === '');
 }
 
 function renderWizardDevice() {
@@ -7159,9 +7228,16 @@ function wizardFillStorage() {
 // wizardRefreshStorageNote shows the restart note and the Restart server now button for the folders in the fields.
 // It runs on every input, so the button appears as soon as a valid, different folder is typed. It saves nothing.
 function wizardRefreshStorageNote() {
-  const restart = wizardRestartNeeded(model.info, $('wizSdkPathInput').value, $('wizAvdPathInput').value);
-  const note = wizardStorageNoteText(model.info, restart, wizard.restarting);
+  const sdk = $('wizSdkPathInput').value;
+  const avd = $('wizAvdPathInput').value;
+  const restart = wizardRestartNeeded(model.info, sdk, avd);
+  // The warning stays only while the folders and the restart state are the ones Next warned about.
+  const warned = wizard.restartWarnedSig !== '' && wizard.restartWarnedSig === wizardRestartSignature(model.info, sdk, avd);
+  const note = wizardStorageNoteText(model.info, restart, wizard.restarting, warned);
   showMsg($('wizStorageNote'), note);
+  $('wizStorageNote').classList.toggle('banner', warned);
+  $('wizStorageNote').classList.toggle('warn', warned);
+  $('wizStorageNote').classList.toggle('field-hint', !warned);
   $('wizStorageRestart').classList.toggle('hidden', note === '');
   $('wizRestartBtn').classList.toggle('hidden', !restart);
 }
@@ -7205,19 +7281,36 @@ async function wizardSaveStorage() {
   }
 }
 
-// wizardGoNext leaves the current step. Step 2 saves the storage folders first and stays put if that fails.
+// wizardGoNext leaves the current step. Step 1 (Storage) saves the storage folders first and stays put if that fails.
+// If a restart is still pending, it stays on step 1 and warns once (wizardNextDecision); the next Next continues.
 async function wizardGoNext() {
-  if (wizard.step === 2 && !(await wizardSaveStorage())) return;
+  if (wizard.step === 1) {
+    if (!(await wizardSaveStorage())) return;
+    const sdk = $('wizSdkPathInput').value;
+    const avd = $('wizAvdPathInput').value;
+    const sig = wizardRestartSignature(model.info, sdk, avd);
+    const restart = wizardRestartNeeded(model.info, sdk, avd);
+    if (wizardNextDecision(restart, wizard.restartWarnedSig === sig) === 'save-and-warn') {
+      wizard.restartWarnedSig = sig;
+      wizardRefreshStorageNote();
+      return;
+    }
+  }
   selectWizardStep(wizardNextStep(wizard.step));
 }
 
-// wizardRestartFromStorage is the Restart server now button. It saves the changed folders first, through the same
-// call Next uses, then restarts without a confirmation (the button is the confirmation). The wizard stays on the
-// Storage step with its controls locked until the new server answers. Then it reloads the check, so the fields
-// show the folders in use. A failed save shows its error inline; a failed restart or a give-up shows its reason.
+// wizardRestartFromStorage is the Restart server now button, on the Storage step and on the Environment step. It saves
+// the changed folders first, through the same call Next uses, then restarts without a confirmation (the button is the
+// confirmation). The wizard stays on the step it was on, with its controls locked, until the new server answers. Then
+// it reloads the check, so the fields show the folders in use. A failed save shows its error on the Storage step,
+// where the folder fields are. A failed restart or a give-up shows its reason on the step the button is on.
 async function wizardRestartFromStorage() {
   if (wizard.restarting || wizard.savingStorage) return;
-  if (!(await wizardSaveStorage())) return;
+  showMsg($('wizEnvError'), '');
+  if (!(await wizardSaveStorage())) {
+    if (wizard.step !== 1) selectWizardStep(1); // the folder fields are on step 1, so the error and the fix show there
+    return;
+  }
   wizard.restarting = true;
   wizard.storageDirty = false; // the fields are refilled from the server once it answers
   renderWizard();
@@ -7228,15 +7321,14 @@ async function wizardRestartFromStorage() {
     problem = 'Could not restart the server. ' + err.message;
   }
   wizard.restarting = false;
-  showMsg($('wizStorageError'), problem);
+  showMsg(wizard.step === 1 ? $('wizStorageError') : $('wizEnvError'), problem);
   await loadWizardCheck(); // renders the wizard again, which unlocks the controls and refills the storage fields
 }
 
-async function completeWizard(tab) {
+async function completeWizard() {
   if (wizard.completing) return;
   wizard.completing = true;
   $('wizFinishBtn').disabled = true;
-  $('wizDashboardBtn').disabled = true;
   showMsg($('wizCompleteError'), '');
   try {
     const c = await apiFetch('/api/config', wizardCompletionBody(wizard.agentTouched, $('wizShowAgent').checked));
@@ -7251,14 +7343,12 @@ async function completeWizard(tab) {
     }
     loadScheduler();
     closeModal('setupWizardModal');
-    if (tab) showTab(tab);
   } catch (e) {
     showMsg($('wizCompleteError'), 'Could not save the setup. ' + e.message);
     selectWizardStep(WIZARD_STEPS);
   } finally {
     wizard.completing = false;
     $('wizFinishBtn').disabled = false;
-    $('wizDashboardBtn').disabled = false;
   }
 }
 
@@ -7287,8 +7377,8 @@ function initWizard() {
   $('wizPrevBtn').addEventListener('click', () => selectWizardStep(wizardPrevStep(wizard.step)));
   $('wizNextBtn').addEventListener('click', wizardGoNext);
   ['wizSdkPathInput', 'wizAvdPathInput'].forEach(id => $(id).addEventListener('input', () => { wizard.storageDirty = true; wizardRefreshStorageNote(); }));
-  $('wizFinishBtn').addEventListener('click', () => completeWizard(''));
-  $('wizDashboardBtn').addEventListener('click', () => completeWizard('dashboard'));
+  $('wizFinishBtn').addEventListener('click', () => completeWizard());
+  $('wizEnvRestartBtn').addEventListener('click', wizardRestartFromStorage);
   $('wizInstallToolsBtn').addEventListener('click', installPrereq);
   $('wizCancelTaskBtn').addEventListener('click', cancelActiveTask);
   $('wizShowAgent').addEventListener('change', () => { wizard.agentTouched = true; renderWizard(); });

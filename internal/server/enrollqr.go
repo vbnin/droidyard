@@ -114,7 +114,7 @@ func (m *Manager) deviceViews(devs []Device, lastRun map[string]time.Time) []dev
 	out := make([]deviceView, 0, len(devs))
 	for _, d := range devs {
 		v := deviceView{Device: d, EnrollQR: m.hasEnrollQR(d.ID)}
-		if s, ok := m.getStatus(d.ID); ok {
+		if s, ok := m.shownStatus(d.ID); ok {
 			if d.State != DeviceRunning {
 				s.Stale = true
 			}

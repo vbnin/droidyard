@@ -86,35 +86,72 @@ func enrollTaskKey(deviceID string) string {
 
 // enrollDeviceTask returns the work of one enrollment. p is a copy of the
 // profile taken when the task was queued, so a delete after that does not stop
-// the run. When the run starts it checks the saved token again (a hand-edited
-// file can hold anything) and reads the device again: the device may have
-// stopped, or another start may have given it another emulator port. The link
-// is built here, from the checked token.
+// the run. The device shows as enrolling while the run goes on, and as failed when
+// it ends with an error or a cancel (devstatus.go, enrollment overlay). This wraps
+// runEnrollDevice, which is used by the manual enroll and by auto-enroll alike.
 func (m *Manager) enrollDeviceTask(deviceID string, p enrollprofiles.Profile) taskFunc {
 	return func(ctx context.Context, progress func(step string, done, total int64)) error {
-		token, err := enrollprofiles.ExtractToken(p.Token)
-		if err != nil {
-			return errors.New("the saved enrollment profile has an invalid token: " + err.Error())
+		seq := m.beginEnrollOverlay(deviceID)
+		err := m.runEnrollDevice(ctx, deviceID, p, progress)
+		if err == nil {
+			m.setEnrollProfile(deviceID, p.Name, seq)
 		}
-		c, d, err := m.adbClient(deviceID)
-		if err != nil {
-			return errors.New("the device can no longer be enrolled: " + err.Error())
-		}
-		if !strings.Contains(d.Image, enrollPlayMarker) {
-			return errors.New("the device " + d.Name + " does not use a Google Play image; enrollment needs one")
-		}
-		report := func(step string) {
-			log.Printf("enroll %s: %s", d.Name, step)
-			// A zero total with a step sets the task's Step (tasks.go).
-			progress(step, 0, 0)
-		}
-		m.enrollRelayStep(ctx, c, d.ID, d.Name, report)
-		err = c.Enroll(ctx, enrollprofiles.Link(token), report, adbctl.EnrollOptions{})
-		if err != nil {
-			return errors.New(redactEnrollToken(err.Error(), token))
-		}
-		return nil
+		m.endEnrollOverlay(deviceID, seq, err)
+		return err
 	}
+}
+
+// errEnrollSuperseded is what setEnrollProfile stops on when run seq no longer
+// owns the device's overlay: a stop, wipe or delete dropped it, or a newer run
+// replaced it. Such a run must not write its name back.
+var errEnrollSuperseded = errors.New("enrollment run no longer owns the device")
+
+// setEnrollProfile records the name of the profile whose enrollment of device
+// id succeeded. A failed or cancelled run never calls it, so an older name stays.
+// It writes only while run seq still owns the device's overlay. The check and the
+// write run under mu (commit), so a wipe that clears the name cannot interleave.
+func (m *Manager) setEnrollProfile(id, name string, seq uint64) {
+	err := m.commit(func(devs *[]Device) error {
+		i := indexOf(*devs, id)
+		if i < 0 || !m.ownsEnrollOverlay(id, seq) {
+			return errEnrollSuperseded
+		}
+		(*devs)[i].EnrollProfile = name
+		return nil
+	})
+	if err != nil && !errors.Is(err, errEnrollSuperseded) {
+		log.Printf("record enrollment profile of device %s: %v", id, err)
+	}
+}
+
+// runEnrollDevice is the work of one enrollment (see enrollDeviceTask). When the
+// run starts it checks the saved token again (a hand-edited file can hold
+// anything) and reads the device again: the device may have stopped, or another
+// start may have given it another emulator port. The link is built here, from the
+// checked token.
+func (m *Manager) runEnrollDevice(ctx context.Context, deviceID string, p enrollprofiles.Profile, progress func(step string, done, total int64)) error {
+	token, err := enrollprofiles.ExtractToken(p.Token)
+	if err != nil {
+		return errors.New("the saved enrollment profile has an invalid token: " + err.Error())
+	}
+	c, d, err := m.adbClient(deviceID)
+	if err != nil {
+		return errors.New("the device can no longer be enrolled: " + err.Error())
+	}
+	if !strings.Contains(d.Image, enrollPlayMarker) {
+		return errors.New("the device " + d.Name + " does not use a Google Play image; enrollment needs one")
+	}
+	report := func(step string) {
+		log.Printf("enroll %s: %s", d.Name, step)
+		// A zero total with a step sets the task's Step (tasks.go).
+		progress(step, 0, 0)
+	}
+	m.enrollRelayStep(ctx, c, d.ID, d.Name, report)
+	err = c.Enroll(ctx, enrollprofiles.Link(token), report, adbctl.EnrollOptions{})
+	if err != nil {
+		return errors.New(redactEnrollToken(err.Error(), token))
+	}
+	return nil
 }
 
 // enrollRelayStep turns the IPv4 relay on when the device has it off, because

@@ -89,11 +89,12 @@ var pageIDs = []string{
 	"wizTaskArea", "wizTaskLabel", "wizTaskPercent", "wizTaskBar", "wizTaskFill", "wizTaskError",
 	"wizInstallToolsBtn", "wizCancelTaskBtn", "wizActionMsg", "wizShowAgent",
 	"wizDataPath", "wizSdkPathInput", "wizSdkPathError", "wizAvdPathInput", "wizAvdPathError", "wizStorageStatus", "wizStorageError", "wizStorageNote", "wizStorageRestart", "wizRestartBtn",
+	"wizEnvRestart", "wizEnvRestartText", "wizEnvRestartBtn", "wizEnvError",
 	"wizDevName", "wizDevNameError", "wizDevImage", "wizDevImageError", "wizDevHint",
 	"wizServerError", "wizDevStatus", "wizCreateBtn", "wizImagesLink",
 	"wizDlImage", "wizDlBtn", "wizDlError", "wizDlInstalled", "wizDlRetry",
 	"wizReviewHost", "wizReviewTools", "wizReviewStorage", "wizReviewDevice",
-	"wizReviewFeatures", "wizCompleteError", "wizDashboardBtn",
+	"wizReviewFeatures", "wizCompleteError",
 	"wizPrevBtn", "wizSkipBtn", "wizNextBtn", "wizFinishBtn",
 	"secWarning", "authStatus", "authMsg", "authGenerateBtn", "authRevokeBtn", "authTokenReveal",
 	"authTokenValue", "authCopyBtn", "authTokenNote", "authLogoutBtn",
@@ -187,7 +188,12 @@ var pureHelpers = []string{
 	"function avdPendingNotice(",
 	"function storageNoteText(",
 	"function wizardRestartNeeded(",
+	"function wizardFinishDisabled(",
 	"function wizardStorageNoteText(",
+	"function wizardRestartWarningText(",
+	"function wizardNextDecision(",
+	"function wizardRestartSignature(",
+	"function wizardEnvWarningText(",
 	"function activityKindLabel(",
 	"function activityDurationText(",
 	"function activityTimeText(",
@@ -784,7 +790,7 @@ func TestDeviceTableShowsInternetAndManagement(t *testing.T) {
 		`<col data-col="internet"><col data-col="image">`,
 		`<col data-col="serial"><col data-col="management"><col data-col="timer"><col data-col="lastRun"><col data-col="actions">`,
 		`<th data-sort="internet">Internet</th>`,
-		`<th data-sort="management">Management</th>`,
+		`<th data-sort="management">MDM</th>`,
 		"const DEVICE_COLS = 11;",
 		"const SORT_KEYS = ['name', 'state', 'port', 'image', 'profile', 'serial', 'internet', 'management', 'timer', 'lastRun'];",
 	} {
@@ -806,7 +812,7 @@ func TestSerialColumnReplacesRamDisk(t *testing.T) {
 	s := page(t)
 	for _, want := range []string{
 		`<col data-col="profile"><col data-col="serial"><col data-col="management">`,
-		`<th data-sort="profile">Profile</th><th data-sort="serial">Serial</th><th data-sort="management">Management</th>`,
+		`<th data-sort="profile">Profile</th><th data-sort="serial">Serial</th><th data-sort="management">MDM</th>`,
 		"serial: 160",
 		"state: 130, port: 100, internet: 130",
 	} {
@@ -828,7 +834,7 @@ func TestSerialColumnReplacesRamDisk(t *testing.T) {
 }
 
 // TestStaleProbeCellsAreGreyed pins how a last known Internet or Management value is drawn: a stale cell is
-// plain muted text with its title, and only a fresh Yes, No or Managed gets a coloured badge.
+// plain muted text with its title, and only a fresh Yes, No or Enrolled gets a coloured badge.
 func TestStaleProbeCellsAreGreyed(t *testing.T) {
 	s := page(t)
 	row := funcBody(t, s, "function deviceRow(")
@@ -856,7 +862,7 @@ func TestStaleProbeCellsAreGreyed(t *testing.T) {
 	}
 	for _, want := range []string{
 		"if (probeStale(device)) { cell.stale = true; cell.title = staleTitle(''); }",
-		"if (probeStale(device)) { cell.stale = true; cell.title = staleTitle(cell.title); }",
+		"if (probeStale(device) && v !== 'enrolling') { cell.stale = true; cell.title = staleTitle(cell.title); }",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("stale cells are missing %q", want)
@@ -864,6 +870,85 @@ func TestStaleProbeCellsAreGreyed(t *testing.T) {
 	}
 	if !strings.Contains(s, "(last known, device is not running)") {
 		t.Error("the stale title note is missing")
+	}
+}
+
+// TestMDMColumnHeaderAndLabels pins the MDM column: its header text (the sort key stays 'management' internally),
+// the Enrolled / Enrolling / Not enrolled labels, and the enrollment profile name as a second line under Enrolled.
+// The second line is wired through channelLine's sub and statusLineNode, and is never drawn for a stopped device.
+func TestMDMColumnHeaderAndLabels(t *testing.T) {
+	s := page(t)
+	if !strings.Contains(s, `<th data-sort="management">MDM</th>`) {
+		t.Error("the device table header must read MDM")
+	}
+	if strings.Contains(s, `<th data-sort="management">Management</th>`) {
+		t.Error("the device table header must read MDM, not Management")
+	}
+	cell := funcBody(t, s, "function managementCell(")
+	for _, want := range []string{
+		"{ text: 'Enrolled', tone: 'ok', title: detail }",
+		"{ text: 'Not enrolled', tone: 'bad', title: detail }",
+		"{ text: 'Enrolling', tone: 'warn', title: detail }",
+		"const profile = String(device.enrollProfile || '');",
+		"if (v === 'managed' && profile && !probeStale(device)) cell.sub = { text: profile, title: profile };",
+	} {
+		if !strings.Contains(cell, want) {
+			t.Errorf("managementCell is missing %q", want)
+		}
+	}
+	for _, gone := range []string{"'Managed'", "'Not managed'"} {
+		if strings.Contains(cell, gone) {
+			t.Errorf("managementCell still has the old label %s", gone)
+		}
+	}
+	if !strings.Contains(funcBody(t, s, "function channelLine("), "if (cell.sub) line.sub = cell.sub;") {
+		t.Error("channelLine must pass the sub line through only when the cell has one")
+	}
+	node := funcBody(t, s, "function statusLineNode(")
+	for _, want := range []string{
+		"if (!line.sub) return row;",
+		"el('div', { class: 'mdm-url', title: line.sub.title, text: line.sub.text })",
+	} {
+		if !strings.Contains(node, want) {
+			t.Errorf("statusLineNode is missing %q", want)
+		}
+	}
+	if !strings.Contains(s, ".vm-table .mdm-url { max-width: 100%; }") {
+		t.Error("the profile name must be cut at the fixed column width: the .vm-table .mdm-url rule is missing from the additions block")
+	}
+	if !strings.Contains(funcBody(t, s, "function ownerStatusText("), "'Enrolled. The owner lines are below.' : 'Not enrolled'") {
+		t.Error("the Details window must say Enrolled and Not enrolled")
+	}
+}
+
+// TestEnrollingManagementIsAmber pins the MDM cell's enrolling state: channelLine maps the warn tone to
+// the amber dot and label classes, and the label's amber rule sits in the DroidYard additions block (the
+// stylesheet copy above the marker is pinned by sha256 and cannot change).
+func TestEnrollingManagementIsAmber(t *testing.T) {
+	s := page(t)
+	cell := funcBody(t, s, "function managementCell(")
+	if !strings.Contains(cell, "{ text: 'Enrolling', tone: 'warn', title: detail }") {
+		t.Error("managementCell must show an enrollment in progress as Enrolling with tone warn")
+	}
+	line := funcBody(t, s, "function channelLine(")
+	for _, want := range []string{
+		"tone === 'warn' ? 'amber'",
+		"tone === 'warn' ? 'warn'",
+	} {
+		if !strings.Contains(line, want) {
+			t.Errorf("channelLine is missing %q", want)
+		}
+	}
+	if !strings.Contains(s, ".ssh-dot.amber { background: var(--amber);") {
+		t.Error("the amber dot rule .ssh-dot.amber is missing from the copied stylesheet")
+	}
+	rule := ".ssh-status-label.warn { color: var(--amber); }"
+	at := strings.Index(s, rule)
+	if at < 0 {
+		t.Fatalf("the amber label rule %q is missing", rule)
+	}
+	if at < strings.Index(s, additionsMarker) {
+		t.Error("the amber label rule must sit in the DroidYard additions block, after the marker")
 	}
 }
 
@@ -1421,7 +1506,7 @@ func TestSetupWizardMarkup(t *testing.T) {
 	for _, m := range regexp.MustCompile(`class="wizard-step-indicator step-indicator[^"]*" data-step="(\d)"[^>]*>([^<]+)<`).FindAllStringSubmatch(modal, -1) {
 		steps = append(steps, m[1]+m[2])
 	}
-	want := []string{"11. Environment", "22. Storage", "33. Download images", "44. First device", "55. Review"}
+	want := []string{"11. Storage", "22. Environment", "33. Download images", "44. First device", "55. Review"}
 	if strings.Join(steps, "|") != strings.Join(want, "|") {
 		t.Errorf("wizard steps = %v, want %v", steps, want)
 	}
@@ -1430,7 +1515,7 @@ func TestSetupWizardMarkup(t *testing.T) {
 			t.Errorf("the wizard dialog lacks %s", attr)
 		}
 	}
-	for _, text := range []string{"Install Android SDK", "Install an image first", "Complete setup", "Go to the Dashboard", "Display agentic AI features"} {
+	for _, text := range []string{"Install Android SDK", "Download an image first", "Complete setup", "Display agentic AI features"} {
 		if !strings.Contains(modal, text) {
 			t.Errorf("the wizard is missing the text %q", text)
 		}
@@ -1449,6 +1534,48 @@ func TestSetupWizardMarkup(t *testing.T) {
 	}
 	if n := strings.Count(s, "function installPrereq("); n != 1 {
 		t.Errorf("found %d installPrereq definitions, want 1", n)
+	}
+}
+
+// TestWizardStepOrder pins the order Storage, Environment, Download images, First device, Review. Storage comes
+// first so the SDK folder is chosen before the SDK tools are installed into it. The indicator labels, the pane
+// under each number and the Next guard all agree, and the Review step has no Go to the Dashboard button.
+func TestWizardStepOrder(t *testing.T) {
+	s := page(t)
+	modal := s[strings.Index(s, `id="setupWizardModal"`):]
+	modal = modal[:strings.Index(modal, "<script>")]
+	var labels []string
+	for _, m := range regexp.MustCompile(`class="wizard-step-indicator step-indicator[^"]*" data-step="(\d)"[^>]*>([^<]+)<`).FindAllStringSubmatch(modal, -1) {
+		labels = append(labels, m[2])
+	}
+	if want := []string{"1. Storage", "2. Environment", "3. Download images", "4. First device", "5. Review"}; strings.Join(labels, "|") != strings.Join(want, "|") {
+		t.Errorf("wizard indicator labels = %v, want %v", labels, want)
+	}
+	from1, from2, from3, from4 := strings.Index(s, `id="wizStep1"`), strings.Index(s, `id="wizStep2"`), strings.Index(s, `id="wizStep3"`), strings.Index(s, `id="wizStep4"`)
+	if !(from1 >= 0 && from1 < from2 && from2 < from3 && from3 < from4) {
+		t.Fatalf("wizard panes are not in order wizStep1..wizStep4 (%d, %d, %d, %d)", from1, from2, from3, from4)
+	}
+	storage, environment := s[from1:from2], s[from2:from3]
+	for _, id := range []string{"wizSdkPathInput", "wizAvdPathInput", "wizRestartBtn"} {
+		if !strings.Contains(storage, `id="`+id+`"`) {
+			t.Errorf("pane wizStep1 (Storage) must hold %s", id)
+		}
+	}
+	for _, id := range []string{"wizInstallToolsBtn", "wizShowAgent", "wizEnvRestart", "wizEnvRestartBtn", "wizEnvError"} {
+		if !strings.Contains(environment, `id="`+id+`"`) || strings.Contains(storage, `id="`+id+`"`) {
+			t.Errorf("pane wizStep2 (Environment) must hold %s and no other pane may", id)
+		}
+	}
+	if !strings.Contains(s[from4:], ">Download an image first</button>") {
+		t.Error("the First device step must link to Download an image first")
+	}
+	if goNext := funcBody(t, s, "async function wizardGoNext() {"); !strings.Contains(goNext, "if (!(await wizardSaveStorage())) return;") {
+		t.Errorf("wizardGoNext must save the storage folders when leaving step 1 (Storage):\n%s", goNext)
+	}
+	for _, gone := range []string{"wizDashboardBtn", "Go to the Dashboard"} {
+		if strings.Contains(s, gone) {
+			t.Errorf("the Review step must not have the %q button", gone)
+		}
 	}
 }
 
@@ -1485,7 +1612,7 @@ func TestWizardDownloadStep(t *testing.T) {
 		}
 	}
 	if strings.Contains(s, "closeModal('setupWizardModal'); showTab('images')") {
-		t.Error("the Install an image first link still closes the wizard")
+		t.Error("the Download an image first link still closes the wizard")
 	}
 }
 
@@ -1727,7 +1854,7 @@ func TestAvdSettingsMarkupAndWiring(t *testing.T) {
 		}
 	}
 	if !strings.Contains(s, "apiFetch('/api/config', body)") || !strings.Contains(s, "wizardSaveStorage()") {
-		t.Error("the wizard storage step must save through /api/config when Next is clicked on step 2")
+		t.Error("the wizard storage step must save through /api/config when Next is clicked on step 1 (Storage)")
 	}
 	sdk := strings.Index(s, `id="sdkPathInput"`)
 	avd := strings.Index(s, `id="avdPathInput"`)
@@ -1772,7 +1899,7 @@ func TestAvdPendingRestartMarkupAndWiring(t *testing.T) {
 		"$('avdPendingNotice').classList.toggle('hidden', pending === '');",
 		"$('newSubmitBtn').disabled = submitting || pending !== '' ||",
 		"if (submitting || avdPendingNotice(model.info) !== '') return;",
-		"const note = wizardStorageNoteText(model.info, restart, wizard.restarting);",
+		"const note = wizardStorageNoteText(model.info, restart, wizard.restarting, warned);",
 		"$('wizStorageRestart').classList.toggle('hidden', note === '');",
 		"$('wizRestartBtn').classList.toggle('hidden', !restart);",
 		"$('avdPendingRestartBtn').classList.toggle('hidden', avdRestartText(model.info) === '');",
@@ -1798,8 +1925,8 @@ func TestWizardRestartButtonSavesFirst(t *testing.T) {
 	s := page(t)
 	refresh := funcBody(t, s, "function wizardRefreshStorageNote() {")
 	for _, want := range []string{
-		"const restart = wizardRestartNeeded(model.info, $('wizSdkPathInput').value, $('wizAvdPathInput').value);",
-		"const note = wizardStorageNoteText(model.info, restart, wizard.restarting);",
+		"const restart = wizardRestartNeeded(model.info, sdk, avd);",
+		"const note = wizardStorageNoteText(model.info, restart, wizard.restarting, warned);",
 		"showMsg($('wizStorageNote'), note);",
 		"$('wizStorageRestart').classList.toggle('hidden', note === '');",
 		"$('wizRestartBtn').classList.toggle('hidden', !restart);",
@@ -1821,7 +1948,7 @@ func TestWizardRestartButtonSavesFirst(t *testing.T) {
 		t.Errorf("found %d wizardRestartNeeded definitions, want 1", n)
 	}
 	restart := funcBody(t, s, "async function wizardRestartFromStorage() {")
-	save := strings.Index(restart, "if (!(await wizardSaveStorage())) return;")
+	save := strings.Index(restart, "if (!(await wizardSaveStorage())) {")
 	call := strings.Index(restart, "problem = await restartServerNow();")
 	if save < 0 || call < 0 {
 		t.Fatalf("wizardRestartFromStorage must save the folders and then call restartServerNow:\n%s", restart)
@@ -1880,7 +2007,7 @@ func TestWizardRestartNeedsNoConfirmation(t *testing.T) {
 		"catch (err) {",
 		"problem = 'Could not restart the server. ' + err.message;",
 		"wizard.restarting = false;",
-		"showMsg($('wizStorageError'), problem);",
+		"showMsg(wizard.step === 1 ? $('wizStorageError') : $('wizEnvError'), problem);",
 		"await loadWizardCheck();",
 	} {
 		if !strings.Contains(restart, want) {
@@ -1893,6 +2020,96 @@ func TestWizardRestartNeedsNoConfirmation(t *testing.T) {
 	off := strings.Index(restart, "wizard.restarting = false;")
 	if !(on < call && call < off) {
 		t.Errorf("wizardRestartFromStorage must set wizard.restarting (%d) before restartServerNow (%d) and clear it (%d) after", on, call, off)
+	}
+}
+
+// TestWizardNextWarnsBeforeInstallingIntoTheOldFolder pins the Next warning on the Storage step. With a restart
+// pending, Next saves the folders, stays on step 1 and warns; the next Next continues. The decision is the pure
+// wizardNextDecision, and the warning is remembered by wizardRestartSignature so any change to the folders clears it.
+func TestWizardNextWarnsBeforeInstallingIntoTheOldFolder(t *testing.T) {
+	s := page(t)
+	next := funcBody(t, s, "async function wizardGoNext() {")
+	save := strings.Index(next, "if (!(await wizardSaveStorage())) return;")
+	decide := strings.Index(next, "wizardNextDecision(restart, wizard.restartWarnedSig === sig) === 'save-and-warn'")
+	if save < 0 || decide < 0 || save > decide {
+		t.Fatalf("wizardGoNext must save the folders, then ask wizardNextDecision (save %d, decide %d):\n%s", save, decide, next)
+	}
+	for _, want := range []string{
+		"wizard.restartWarnedSig = sig;",
+		"wizardRefreshStorageNote();",
+		"selectWizardStep(wizardNextStep(wizard.step));",
+	} {
+		if !strings.Contains(next, want) {
+			t.Errorf("wizardGoNext is missing %q", want)
+		}
+	}
+	refresh := funcBody(t, s, "function wizardRefreshStorageNote() {")
+	for _, want := range []string{
+		"const warned = wizard.restartWarnedSig !== '' && wizard.restartWarnedSig === wizardRestartSignature(model.info, sdk, avd);",
+		"$('wizStorageNote').classList.toggle('warn', warned);",
+	} {
+		if !strings.Contains(refresh, want) {
+			t.Errorf("wizardRefreshStorageNote is missing %q", want)
+		}
+	}
+	open := funcBody(t, s, "function openWizard(opener, step) {")
+	if !strings.Contains(open, "wizard.restartWarnedSig = '';") {
+		t.Error("openWizard must clear the restart warning, so a reopened wizard warns again")
+	}
+	if n := strings.Count(s, "function wizardNextDecision("); n != 1 {
+		t.Errorf("found %d wizardNextDecision definitions, want 1", n)
+	}
+}
+
+// TestWizardEnvironmentRestartBanner pins the banner above Install Android SDK. It is re-evaluated by renderWizard,
+// its restart button uses the same flow as the Storage step, and that flow keeps the wizard on the step it was on.
+func TestWizardEnvironmentRestartBanner(t *testing.T) {
+	s := page(t)
+	from2, from3 := strings.Index(s, `id="wizStep2"`), strings.Index(s, `id="wizStep3"`)
+	if from2 < 0 || from3 < from2 {
+		t.Fatal("wizStep2 is missing or out of order")
+	}
+	env := s[from2:from3]
+	banner := strings.Index(env, `id="wizEnvRestart" class="hidden"`)
+	install := strings.Index(env, `id="wizInstallToolsBtn"`)
+	if banner < 0 || install < 0 || banner > install {
+		t.Errorf("the Environment restart banner must sit above Install Android SDK (banner %d, install %d)", banner, install)
+	}
+	for _, want := range []string{
+		`<p id="wizEnvRestartText" class="banner warn" role="status" style="margin: 0;"></p>`,
+		`<button type="button" id="wizEnvRestartBtn" class="ghost">Restart server now</button>`,
+		`<p id="wizEnvError" class="banner bad hidden" role="alert" style="margin-top: 14px;"></p>`,
+	} {
+		if !strings.Contains(env, want) {
+			t.Errorf("Environment pane is missing %q", want)
+		}
+	}
+	if !strings.Contains(s, "$('wizEnvRestartBtn').addEventListener('click', wizardRestartFromStorage);") {
+		t.Error("wizEnvRestartBtn must run wizardRestartFromStorage, the same flow as the Storage step")
+	}
+	render := funcBody(t, s, "function renderWizard() {")
+	envRender := strings.Index(render, "renderWizardEnvironment();")
+	lock := strings.Index(render, "wizardApplyRestartLock();")
+	if envRender < 0 || lock < envRender {
+		t.Errorf("renderWizard must re-evaluate the Environment banner before the restart lock is applied (env %d, lock %d)", envRender, lock)
+	}
+	env2 := funcBody(t, s, "function renderWizardEnvironment() {")
+	for _, want := range []string{
+		"const text = wizardEnvWarningText(model.info);",
+		"$('wizEnvRestartText').textContent = text;",
+		"$('wizEnvRestart').classList.toggle('hidden', text === '');",
+	} {
+		if !strings.Contains(env2, want) {
+			t.Errorf("renderWizardEnvironment is missing %q", want)
+		}
+	}
+	// The restart flow must not move the wizard: only the save-failure path may switch to step 1.
+	restart := funcBody(t, s, "async function wizardRestartFromStorage() {")
+	if n := strings.Count(restart, "selectWizardStep("); n != 1 || !strings.Contains(restart, "if (wizard.step !== 1) selectWizardStep(1);") {
+		t.Errorf("wizardRestartFromStorage may only move to step 1 after a failed save (found %d calls)", n)
+	}
+	if !strings.Contains(restart, "showMsg(wizard.step === 1 ? $('wizStorageError') : $('wizEnvError'), problem);") {
+		t.Error("a restart problem must show on the step the button is on")
 	}
 }
 
@@ -1938,20 +2155,14 @@ func TestWizardStaysOnStorageWhileRestarting(t *testing.T) {
 		t.Fatal("WIZARD_RESTART_LOCKED is missing")
 	}
 	list := s[start : start+strings.Index(s[start:], "];")]
-	for _, id := range []string{"wizPrevBtn", "wizNextBtn", "wizSkipBtn", "wizClose", "wizRestartBtn", "wizSdkPathInput", "wizAvdPathInput"} {
+	for _, id := range []string{"wizPrevBtn", "wizNextBtn", "wizSkipBtn", "wizClose", "wizRestartBtn", "wizEnvRestartBtn", "wizSdkPathInput", "wizAvdPathInput"} {
 		if !strings.Contains(list, "'"+id+"'") {
 			t.Errorf("WIZARD_RESTART_LOCKED does not lock %s", id)
 		}
 	}
 	apply := funcBody(t, s, "function wizardApplyRestartLock() {")
-	for _, want := range []string{
-		"$(id).disabled = wizard.restarting;",
-		"$('wizFinishBtn').disabled = true;",
-		"$('wizDashboardBtn').disabled = true;",
-	} {
-		if !strings.Contains(apply, want) {
-			t.Errorf("wizardApplyRestartLock is missing %q", want)
-		}
+	if !strings.Contains(apply, "$(id).disabled = wizard.restarting;") {
+		t.Errorf("wizardApplyRestartLock is missing the locked-control assignment:\n%s", apply)
 	}
 	if render := funcBody(t, s, "function renderWizard() {"); !strings.Contains(render, "wizardApplyRestartLock();") {
 		t.Error("renderWizard must apply the restart lock last, so no render re-enables a locked control")
@@ -1961,6 +2172,37 @@ func TestWizardStaysOnStorageWhileRestarting(t *testing.T) {
 	}
 	if !strings.Contains(s, "if (id === 'setupWizardModal' && wizard.restarting) return;") {
 		t.Error("closeModal must not close the wizard during a restart (Escape, the backdrop and Skip all go through it)")
+	}
+}
+
+// TestWizardFinishFollowsRestartLock pins Complete setup (wizFinishBtn). wizardApplyRestartLock sets it on every
+// render from both flags, not only while a restart runs: when only the restart branch set it, a restart that ended
+// left the button disabled for good. openWizard clears the save flag and renders, so the button opens enabled.
+func TestWizardFinishFollowsRestartLock(t *testing.T) {
+	s := page(t)
+	apply := funcBody(t, s, "function wizardApplyRestartLock() {")
+	const assign = "\n  $('wizFinishBtn').disabled = wizardFinishDisabled(wizard.restarting, wizard.completing);"
+	if !strings.Contains(apply, assign) {
+		t.Errorf("wizardApplyRestartLock must set wizFinishBtn.disabled from both flags, unconditionally, at the top level of the function:\n%s", apply)
+	}
+	if strings.Contains(apply, "if (") {
+		t.Errorf("wizardApplyRestartLock must not branch around wizFinishBtn (a branch that only disables it leaves it disabled after a restart):\n%s", apply)
+	}
+	if n := strings.Count(s, "function wizardFinishDisabled("); n != 1 {
+		t.Errorf("found %d wizardFinishDisabled definitions, want 1", n)
+	}
+	fin := funcBody(t, s, "function wizardFinishDisabled(")
+	if !strings.Contains(fin, "restarting") || !strings.Contains(fin, "completing") {
+		t.Errorf("wizardFinishDisabled must take both flags into account:\n%s", fin)
+	}
+	open := funcBody(t, s, "function openWizard(opener, step) {")
+	clear := strings.Index(open, "wizard.completing = false;")
+	render := strings.Index(open, "renderWizard();")
+	if clear < 0 || render < 0 || clear > render {
+		t.Errorf("openWizard must clear wizard.completing before it renders (clear %d, render %d)", clear, render)
+	}
+	if strings.Contains(open, "wizFinishBtn').disabled = true") {
+		t.Error("openWizard must not disable Complete setup")
 	}
 	if loadCheck := funcBody(t, s, "async function loadWizardCheck() {"); !strings.Contains(loadCheck, "renderWizard();") {
 		t.Error("loadWizardCheck must render the wizard, which refills the storage fields")
