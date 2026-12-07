@@ -211,13 +211,23 @@ func cmdInstall(e *env, args []string) error {
 	return nil
 }
 
+// cmdUninstall removes an app from a device (uninstall <name|id> <package>),
+// or with no arguments removes DroidYard from this Mac (see selfuninstall.go).
 func cmdUninstall(e *env, args []string) error {
-	pos, err := parseArgs(e.flags("uninstall"), args)
+	fs := e.flags("uninstall")
+	var all, yes bool
+	fs.BoolVar(&all, "all", false, "with no arguments: also delete the virtual devices and their folder")
+	fs.BoolVar(&yes, "yes", false, "with no arguments: remove DroidYard without asking")
+	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
-	if err := expectArgs(pos, 2, "uninstall needs a device and a package name"); err != nil {
+	self, err := uninstallTarget(pos, all, yes)
+	if err != nil {
 		return err
+	}
+	if self {
+		return cmdSelfUninstall(e, all, yes)
 	}
 	c, d, err := e.deviceFor(pos[0])
 	if err != nil {

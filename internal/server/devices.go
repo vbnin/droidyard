@@ -126,10 +126,63 @@ func (m *Manager) checkRAM(ramMB int) error {
 	return nil
 }
 
+// avdFolderPendingMsg is the answer while the saved virtual devices folder
+// differs from the one in use. Create, clone and agent create all send it.
+const avdFolderPendingMsg = "Restart the server to use the new virtual devices folder, then create the device."
+
+// avdIgnoredReasonLocked returns why the saved virtual devices folder was not
+// used at startup, while the saved value is still that folder. Otherwise it
+// returns "". The caller holds mu.
+func (m *Manager) avdIgnoredReasonLocked() string {
+	if m.avdIgnoredErr == "" || m.cfg.AVDPath != m.avdIgnoredPath {
+		return ""
+	}
+	return m.avdIgnoredErr
+}
+
+// avdFolderRefusal returns the answer for a create, clone or agent create while
+// the virtual devices folder is not the one a new device can use, or "" when
+// the create may go ahead. A saved folder that could not be used at startup is
+// refused with its reason. A usable saved folder that differs from the folder in
+// use applies only after a restart. An empty saved folder means Root/avd. Every
+// path that writes a new AVD checks this first.
+func (m *Manager) avdFolderRefusal() string {
+	m.mu.Lock()
+	saved := m.cfg.AVDPath
+	reason := m.avdIgnoredReasonLocked()
+	m.mu.Unlock()
+	if reason != "" {
+		return fmt.Sprintf("The virtual devices folder %s cannot be used (%s). Change it in Configuration, Android SDK Settings.", saved, reason)
+	}
+	want := saved
+	if want == "" {
+		want = filepath.Join(m.root, "avd")
+	}
+	if filepath.Clean(want) != filepath.Clean(m.emu.AVDHome) {
+		return avdFolderPendingMsg
+	}
+	return ""
+}
+
 // createDevice checks the request, writes the AVD and adds the device.
 func (m *Manager) createDevice(in createRequest) (Device, error) {
 	m.allocMu.Lock()
 	defer m.allocMu.Unlock()
+
+	// The name is reserved before the folder check, not after it. A config save
+	// checks the reservations under mu, and the folder check reads the saved
+	// folder under mu too. So a save either lands before that read (and this
+	// create is refused) or sees the reservation (and is refused). The
+	// reservation is dropped when the device is in m.devices, or when the
+	// create fails. Batches reserve the same way (planBatchNames).
+	m.resMu.Lock()
+	m.reservedNames[strings.ToLower(in.Name)] = true
+	m.resMu.Unlock()
+	defer m.releaseNames(in.Name)
+
+	if msg := m.avdFolderRefusal(); msg != "" {
+		return Device{}, httpError(http.StatusConflict, "%s", msg)
+	}
 
 	if err := checkDeviceName(in.Name); err != nil {
 		return Device{}, err

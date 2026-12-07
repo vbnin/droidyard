@@ -375,3 +375,225 @@ func TestSetConfigFieldErrors(t *testing.T) {
 		})
 	}
 }
+
+// saveAVDPathState writes a state.json whose only setting is avdPath.
+func saveAVDPathState(t *testing.T, root, avdPath string) {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"config": map[string]string{"avdPath": avdPath}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(root, stateFileName), string(data))
+}
+
+// postAVDPath sends POST /api/config with the given avdPath, encoded as JSON
+// so control characters reach the server exactly as written.
+func postAVDPath(t *testing.T, m *Manager, avdPath string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"avdPath": avdPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return call(t, m, http.MethodPost, "/api/config", string(body), nil)
+}
+
+// setTestDevices replaces the device list the way the scheduler and reconcile
+// do, under the manager lock.
+func setTestDevices(m *Manager, devs []Device) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.devices = devs
+}
+
+func TestAVDPathValidation(t *testing.T) {
+	root := t.TempDir()
+	m, err := New(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "a-file")
+	writeTestFile(t, file, "not a folder")
+
+	bad := []struct {
+		name string
+		path string
+		want string // a fragment of the error message
+	}{
+		{"relative", "avd/devices", "absolute"},
+		{"dot dot", "/a/../b", "clean"},
+		{"trailing slash", "/a/", "clean"},
+		{"control character", "/tmp/a\u0001b", "control"},
+		{"newline", "/tmp/a\nb", "control"},
+		{"NUL", "/tmp/a\u0000b", "control"},
+		{"too long", "/" + strings.Repeat("a", 400), "at most 400"},
+		{"file, not a folder", file, "folder"},
+	}
+	for _, tc := range bad {
+		rec := postAVDPath(t, m, tc.path)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400 (body %q)", tc.name, rec.Code, rec.Body.String())
+			continue
+		}
+		if !strings.Contains(rec.Body.String(), "avdPath") || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("%s: body %q does not name avdPath and %q", tc.name, rec.Body.String(), tc.want)
+		}
+		if m.cfg.AVDPath != "" {
+			t.Errorf("%s: a refused path was saved: %q", tc.name, m.cfg.AVDPath)
+		}
+	}
+
+	// 400 bytes is the limit, so a path of exactly that length is accepted.
+	exact := "/" + strings.Repeat("abcdefgh/", 44) + "abc"
+	if len(exact) != 400 {
+		t.Fatalf("test path is %d bytes, want 400", len(exact))
+	}
+	wantStatus(t, postAVDPath(t, m, exact), http.StatusOK)
+
+	// A folder that does not exist yet is allowed: the first device creates it.
+	missing := filepath.Join(root, "not-yet")
+	wantStatus(t, postAVDPath(t, m, missing), http.StatusOK)
+	if m.cfg.AVDPath != missing {
+		t.Errorf("saved avdPath = %q, want %q", m.cfg.AVDPath, missing)
+	}
+
+	// An existing directory is allowed.
+	existing := t.TempDir()
+	wantStatus(t, postAVDPath(t, m, existing), http.StatusOK)
+
+	// An empty value clears the setting back to Root/avd.
+	wantStatus(t, postAVDPath(t, m, ""), http.StatusOK)
+	if m.cfg.AVDPath != "" {
+		t.Errorf("empty avdPath did not clear: %q", m.cfg.AVDPath)
+	}
+}
+
+func TestAVDPathPostAppliesOnRestartOnly(t *testing.T) {
+	root := t.TempDir()
+	m, err := New(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := m.emu.AVDHome
+	target := filepath.Join(t.TempDir(), "avd-later")
+	wantStatus(t, postAVDPath(t, m, target), http.StatusOK)
+	if m.emu.AVDHome != before {
+		t.Errorf("active AVD folder changed to %q before a restart", m.emu.AVDHome)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Errorf("saving the path created it (err %v); it must wait for a start", err)
+	}
+
+	// The saved value is read at the next start.
+	var raw map[string]any
+	decode(t, call(t, m, http.MethodGet, "/api/config", "", nil), &raw)
+	if raw["avdPath"] != target {
+		t.Errorf("GET /api/config avdPath = %#v, want %q", raw["avdPath"], target)
+	}
+	m2, err := New(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m2.emu.AVDHome != target {
+		t.Errorf("after restart emu.AVDHome = %q, want %q", m2.emu.AVDHome, target)
+	}
+}
+
+func TestAVDPathInfoFields(t *testing.T) {
+	root := t.TempDir()
+	saved := t.TempDir()
+	saveAVDPathState(t, root, saved)
+	m, err := New(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info struct {
+		AVDPath      string `json:"avdPath"`
+		AVDSavedPath string `json:"avdSavedPath"`
+	}
+	decode(t, call(t, m, http.MethodGet, "/api/info", "", nil), &info)
+	if info.AVDPath != saved || info.AVDSavedPath != saved {
+		t.Fatalf("info = %+v, want both %q", info, saved)
+	}
+
+	// After a change the in-use folder stays and the saved one moves on.
+	next := filepath.Join(t.TempDir(), "next")
+	wantStatus(t, postAVDPath(t, m, next), http.StatusOK)
+	decode(t, call(t, m, http.MethodGet, "/api/info", "", nil), &info)
+	if info.AVDPath != saved {
+		t.Errorf("avdPath = %q, want the active %q until restart", info.AVDPath, saved)
+	}
+	if info.AVDSavedPath != next {
+		t.Errorf("avdSavedPath = %q, want %q", info.AVDSavedPath, next)
+	}
+
+	// With nothing saved both fields show the default, and the saved one is
+	// an empty string, not missing.
+	m3, err := New(Options{Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	decode(t, call(t, m3, http.MethodGet, "/api/info", "", nil), &raw)
+	if raw["avdPath"] != filepath.Join(m3.root, "avd") {
+		t.Errorf("avdPath = %#v, want the default folder", raw["avdPath"])
+	}
+	if v, ok := raw["avdSavedPath"]; !ok || v != "" {
+		t.Errorf("avdSavedPath = %#v (present %v), want empty string", v, ok)
+	}
+}
+
+func TestAVDPathChangeRefusedWhileDevicesExist(t *testing.T) {
+	root := t.TempDir()
+	m, err := New(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(t.TempDir(), "first")
+	wantStatus(t, postAVDPath(t, m, first), http.StatusOK)
+
+	// A device exists, so changing the folder is refused with 409 and the
+	// message the user sees.
+	setTestDevices(m, []Device{{Name: "pixel-8"}})
+	second := filepath.Join(t.TempDir(), "second")
+	rec := postAVDPath(t, m, second)
+	wantStatus(t, rec, http.StatusConflict)
+	if !strings.Contains(rec.Body.String(), avdFolderInUseMsg) {
+		t.Errorf("body %q does not carry %q", rec.Body.String(), avdFolderInUseMsg)
+	}
+	if m.cfg.AVDPath != first {
+		t.Errorf("refused change was saved: avdPath = %q, want %q", m.cfg.AVDPath, first)
+	}
+	m2, err := New(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m2.cfg.AVDPath != first {
+		t.Errorf("state file changed after refused change: %q", m2.cfg.AVDPath)
+	}
+
+	// Sending the value that is already saved is not a change.
+	wantStatus(t, postAVDPath(t, m, first), http.StatusOK)
+
+	// Other settings still save while devices exist.
+	wantStatus(t, call(t, m, http.MethodPost, "/api/config", `{"maxRunning":2}`, nil), http.StatusOK)
+	if m.cfg.MaxRunning != 2 {
+		t.Errorf("maxRunning = %d, want 2", m.cfg.MaxRunning)
+	}
+
+	// Clearing the device list lets the change through.
+	setTestDevices(m, nil)
+	wantStatus(t, postAVDPath(t, m, second), http.StatusOK)
+	if m.cfg.AVDPath != second {
+		t.Errorf("avdPath = %q, want %q", m.cfg.AVDPath, second)
+	}
+}
+
+func TestAVDPathFirstSetWhileDevicesExist(t *testing.T) {
+	// Going from the default (no saved value) to a folder is a change too.
+	m := newTestManager(t)
+	setTestDevices(m, []Device{{Name: "pixel-8"}})
+	wantStatus(t, postAVDPath(t, m, t.TempDir()), http.StatusConflict)
+	if m.cfg.AVDPath != "" {
+		t.Errorf("avdPath = %q, want the default (empty)", m.cfg.AVDPath)
+	}
+}

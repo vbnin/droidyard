@@ -1213,6 +1213,10 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
             <p id="newDiskError" class="field-error hidden"></p>
           </div>
         </div>
+        <div id="avdPendingNotice" class="banner warn hidden" role="status" style="margin: 14px 0 0;">
+          <span id="avdPendingText"></span>
+          <button type="button" id="avdPendingRestartBtn" class="ghost">Restart server</button>
+        </div>
         <p id="newServerError" class="banner bad hidden" role="alert" style="margin-top: 14px;"></p>
         <div class="modal-actions">
           <button type="button" id="createDeviceCancelBtn" class="ghost hidden" data-close="createDeviceModal">Cancel</button>
@@ -1310,12 +1314,18 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
           <p id="sdkPathError" class="field-error hidden" role="alert"></p>
         </div>
         <div class="field">
+          <label for="avdPathInput">Virtual devices folder<button type="button" id="avdPathHelpBtn" class="help-tip" aria-label="About the virtual devices folder" aria-expanded="false" data-help="Where virtual devices are stored. Empty uses the DroidYard data folder. Applies after Restart server. Can only change while no devices exist.">?</button></label>
+          <input type="text" id="avdPathInput" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="avdPathError avdPathHint">
+          <p id="avdPathError" class="field-error hidden" role="alert"></p>
+        </div>
+        <div class="field">
           <label for="maxRunning">Max running devices</label>
           <input type="number" id="maxRunning" class="dy-narrow" min="1" max="32" step="1" inputmode="numeric" aria-describedby="maxRunningError">
           <p id="maxRunningError" class="field-error hidden" role="alert"></p>
         </div>
       </div>
       <p id="sdkPathHint" class="field-hint hidden"></p>
+      <p id="avdPathHint" class="field-hint hidden"></p>
       <p id="prereqMsg" class="banner bad hidden" role="alert"></p>
       <button type="button" id="prereqRetryBtn" class="ghost hidden" style="margin-top:12px">Try Again</button>
       <div id="taskArea" class="hidden" style="margin-top:16px">
@@ -2163,20 +2173,31 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
 
       <div id="wizStep2" class="wizard-step" style="display: none;">
         <h4 style="margin: 0 0 10px; font-size: 16px;">Storage</h4>
-        <p class="muted" style="margin-bottom: 18px; font-size: 13.5px;">System images and devices are large. Keep them on a volume with plenty of free space. These folders are fixed in this release.</p>
+        <p class="muted" style="margin-bottom: 18px; font-size: 13.5px;">System images and devices are large. Keep them on a volume with plenty of free space. Leave a folder empty to use its default.</p>
         <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px;">
           <div style="margin-bottom: 12px;">
             <div style="font-size: 12.5px; font-weight: 600; color: var(--muted);">DroidYard data folder</div>
             <div id="wizDataPath" class="mono" style="font-size: 13px; margin-top: 4px; word-break: break-all;">Checking…</div>
           </div>
-          <div style="padding-top: 12px; border-top: 1px solid var(--border); margin-bottom: 12px;">
-            <div style="font-size: 12.5px; font-weight: 600; color: var(--muted);">Android SDK folder</div>
-            <div id="wizSdkPath" class="mono" style="font-size: 13px; margin-top: 4px; word-break: break-all;">Checking…</div>
+          <div class="field">
+            <label for="wizSdkPathInput">Android SDK folder</label>
+            <input type="text" id="wizSdkPathInput" class="mono" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="wizSdkPathError">
+            <p id="wizSdkPathError" class="field-error hidden" role="alert"></p>
           </div>
-          <div style="padding-top: 12px; border-top: 1px solid var(--border);">
+          <div class="field" style="margin-top: 14px;">
+            <label for="wizAvdPathInput">Virtual devices folder</label>
+            <input type="text" id="wizAvdPathInput" class="mono" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="wizAvdPathError">
+            <p id="wizAvdPathError" class="field-error hidden" role="alert"></p>
+          </div>
+          <div style="padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--border);">
             <div style="font-size: 12.5px; font-weight: 600; color: var(--muted);">Free disk space</div>
             <div id="wizStorageStatus" class="muted" style="font-size: 12.5px; margin-top: 4px;">Checking…</div>
           </div>
+        </div>
+        <p id="wizStorageError" class="banner bad hidden" role="alert" style="margin-top: 14px;"></p>
+        <div id="wizStorageRestart" class="hidden" style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px;">
+          <p id="wizStorageNote" class="field-hint hidden" style="margin: 0;"></p>
+          <button type="button" id="wizRestartBtn" class="ghost">Restart server now</button>
         </div>
       </div>
 
@@ -2385,15 +2406,26 @@ function listenNeedsRestart(info, config) {
   return saved !== '' && active !== '' && saved !== active;
 }
 
-// sdkPathError checks the SDK folder field. Empty means the default folder. Otherwise the path must be
+// folderPathError checks a folder field. Empty means the default folder. Otherwise the path must be
 // absolute (starts with /), have no control characters and be at most 400 bytes, as the server checks it.
-function sdkPathError(raw) {
+// example is the sample path the message shows.
+function folderPathError(raw, example) {
   const s = String(raw == null ? '' : raw).trim();
   if (s === '') return '';
-  if (!s.startsWith('/')) return 'Use an absolute path that starts with /, for example /Library/Android/SDK. Leave it empty for the default folder.';
+  if (!s.startsWith('/')) return 'Use an absolute path that starts with /, for example ' + example + '. Leave it empty for the default folder.';
   if (/[\u0000-\u001f\u007f]/.test(s)) return 'Remove the control characters from the path.';
   if (new TextEncoder().encode(s).length > 400) return 'Use a path of at most 400 bytes.';
   return '';
+}
+
+// sdkPathError checks the SDK folder field.
+function sdkPathError(raw) {
+  return folderPathError(raw, '/Library/Android/SDK');
+}
+
+// avdPathError checks the virtual devices folder field. The rules are the same as for the SDK folder.
+function avdPathError(raw) {
+  return folderPathError(raw, '/Volumes/Android/avd');
 }
 
 // sdkFieldText is the SDK folder the field shows: the saved folder, or the folder in use when none is saved.
@@ -2408,6 +2440,77 @@ function sdkRestartText(info) {
   const saved = info && typeof info.sdkSavedPath === 'string' ? info.sdkSavedPath : '';
   const active = info && typeof info.sdkPath === 'string' ? info.sdkPath : '';
   return saved !== '' && active !== '' && saved !== active ? 'Restart server to use ' + saved + '.' : '';
+}
+
+// avdFieldText is the virtual devices folder the field shows: the saved folder, or the folder in use when none is saved.
+function avdFieldText(info) {
+  const saved = info && typeof info.avdSavedPath === 'string' ? info.avdSavedPath : '';
+  if (saved !== '') return saved;
+  return info && typeof info.avdPath === 'string' ? info.avdPath : '';
+}
+
+// avdErrorText is the error the server reports when the saved virtual devices folder was rejected at startup, or ''.
+function avdErrorText(info) {
+  const err = info && typeof info.avdError === 'string' ? info.avdError : '';
+  return err.trim() !== '' ? err : '';
+}
+
+// avdRestartText is the line under the virtual devices folder field. It appears only when the saved folder differs from the one in use.
+// A rejected folder gets no restart line, because a restart cannot fix it: the error text says what to change.
+function avdRestartText(info) {
+  if (avdErrorText(info) !== '') return '';
+  const saved = info && typeof info.avdSavedPath === 'string' ? info.avdSavedPath : '';
+  const active = info && typeof info.avdPath === 'string' ? info.avdPath : '';
+  return saved !== '' && active !== '' && saved !== active ? 'Restart server to use ' + saved + '.' : '';
+}
+
+// avdPendingNotice is the warning above the Create and Clone buttons. A rejected folder shows the server's error
+// (no restart button). A saved folder that is not in use yet asks for a restart, because the server refuses create
+// and clone until then. Otherwise it is empty.
+function avdPendingNotice(info) {
+  const err = avdErrorText(info);
+  if (err !== '') return err;
+  return avdRestartText(info) !== '' ? 'Restart the server to use the new virtual devices folder before creating devices.' : '';
+}
+
+// storageNoteText is the note under the Setup Wizard storage fields: the rejected-folder error, and the restart line
+// when restartNeeded is true. Empty when neither applies.
+function storageNoteText(info, restartNeeded) {
+  const parts = [];
+  const err = avdErrorText(info);
+  if (err !== '') parts.push(err);
+  if (restartNeeded) parts.push('Restart the server to use the new folders.');
+  return parts.join(' ');
+}
+
+// wizardStorageNoteText is the note under the Setup Wizard storage fields. While the server restarts it says so;
+// otherwise it is storageNoteText.
+function wizardStorageNoteText(info, restartNeeded, restarting) {
+  if (restarting) return 'Restarting the server…';
+  return storageNoteText(info, restartNeeded);
+}
+
+// folderFieldChanged says whether a folder field asks for another folder than the one in use. An empty field means
+// the default folder, so it is a change only when a folder is saved (clearing it goes back to the default).
+function folderFieldChanged(raw, saved, active) {
+  if (raw === '') return saved !== '';
+  return raw !== active;
+}
+
+// wizardRestartNeeded says whether the Setup Wizard storage fields call for a restart: a valid folder that differs
+// from the folder in use. It is false while either field is invalid, because Next refuses to save an invalid field.
+// The virtual devices folder asks for nothing while the server rejects the saved one (avdErrorText): a restart cannot fix it.
+function wizardRestartNeeded(info, sdkField, avdField) {
+  if (!info) return false;
+  const sdk = String(sdkField == null ? '' : sdkField).trim();
+  const avd = String(avdField == null ? '' : avdField).trim();
+  if (sdkPathError(sdk) !== '' || avdPathError(avd) !== '') return false;
+  const sdkSaved = typeof info.sdkSavedPath === 'string' ? info.sdkSavedPath : '';
+  const sdkActive = typeof info.sdkPath === 'string' ? info.sdkPath : '';
+  if (folderFieldChanged(sdk, sdkSaved, sdkActive)) return true;
+  const avdSaved = typeof info.avdSavedPath === 'string' ? info.avdSavedPath : '';
+  const avdActive = typeof info.avdPath === 'string' ? info.avdPath : '';
+  return avdErrorText(info) === '' && folderFieldChanged(avd, avdSaved, avdActive);
 }
 
 // escapeHtml makes any text safe to place in HTML text or a quoted attribute.
@@ -3708,7 +3811,7 @@ const SORT_STORAGE_KEY = 'droidyardSort';
 const model = {
   history: null, historyError: '', historyDays: 0,
   activity: null, activityError: '',
-  info: null, infoError: '', sdkFieldShown: '',
+  info: null, infoError: '', sdkFieldShown: '', avdFieldShown: '',
   perf: null,
   prereq: null, prereqError: '',
   images: null, imagesError: '', imagesWarning: '', installingImage: '',
@@ -6624,7 +6727,12 @@ function refreshCreateForm() {
   $('cloneAutoEnrollField').classList.toggle('hidden', !clone);
   syncAutoEnrollChoice();
   updateCreateSubmitLabel();
-  $('newSubmitBtn').disabled = submitting || (clone ? !sources.length : !installed.length || !profiles.length);
+  // A saved virtual devices folder that is not in use yet blocks Create and Clone until the server restarts.
+  const pending = avdPendingNotice(model.info);
+  $('avdPendingText').textContent = pending;
+  $('avdPendingNotice').classList.toggle('hidden', pending === '');
+  $('avdPendingRestartBtn').classList.toggle('hidden', avdRestartText(model.info) === '');
+  $('newSubmitBtn').disabled = submitting || pending !== '' || (clone ? !sources.length : !installed.length || !profiles.length);
   renderWizard();
 }
 
@@ -6680,7 +6788,7 @@ function closeCreateDeviceModal() {
 // always has. Clone mode, a name template (any "$") and more than one device go through /api/device/batch.
 async function submitCreateDevice(event) {
   event.preventDefault();
-  if (submitting) return;
+  if (submitting || avdPendingNotice(model.info) !== '') return;
   const clone = createDeviceMode === 'clone';
   const name = $('newName').value;
   const countRaw = $('newCount').value;
@@ -6795,7 +6903,24 @@ const wizard = {
   created: [],        // names of devices created in step 4
   creating: false,
   completing: false,
+  storageDirty: false,                // true once the user types in a storage folder field
+  storageShown: { sdk: '', avd: '' }, // the folders the storage fields last showed
+  savingStorage: false,
+  restarting: false,                  // true while the Restart server now button restarts the server
 };
+
+// WIZARD_RESTART_LOCKED are the controls a server restart from the Storage step disables, so the wizard stays on that
+// step until the new server answers. Finish and Dashboard are not here: renderWizard sets them, and a restart only holds them off.
+const WIZARD_RESTART_LOCKED = ['wizPrevBtn', 'wizNextBtn', 'wizSkipBtn', 'wizClose', 'wizRestartBtn', 'wizSdkPathInput', 'wizAvdPathInput'];
+
+// wizardApplyRestartLock sets the locked controls from wizard.restarting. renderWizard calls it last.
+function wizardApplyRestartLock() {
+  WIZARD_RESTART_LOCKED.forEach(id => { $(id).disabled = wizard.restarting; });
+  if (wizard.restarting) {
+    $('wizFinishBtn').disabled = true;
+    $('wizDashboardBtn').disabled = true;
+  }
+}
 
 function wizardIsShown() {
   if (wizardShown) return true;
@@ -6842,7 +6967,9 @@ function openWizard(opener, step) {
   wizard.completing = false;
   $('wizShowAgent').checked = cfg.showAgentFeatures === true;
   $('wizDevName').value = suggestDeviceName((model.devices || []).map(d => d.name));
-  ['wizDevNameError', 'wizDevImageError'].forEach(id => setFieldError(id, ''));
+  ['wizDevNameError', 'wizDevImageError', 'wizSdkPathError', 'wizAvdPathError'].forEach(id => setFieldError(id, ''));
+  showMsg($('wizStorageError'), '');
+  wizard.storageDirty = false;
   showMsg($('wizServerError'), '');
   showMsg($('wizCompleteError'), '');
   $('wizDevStatus').textContent = '';
@@ -6875,6 +7002,7 @@ function fixWizardHeight() {
 }
 
 function selectWizardStep(step) {
+  if (wizard.restarting) return; // the wizard stays on the Storage step until the server answers
   wizard.step = wizardClampStep(step);
   for (let i = 1; i <= WIZARD_STEPS; i++) $('wizStep' + i).style.display = i === wizard.step ? 'block' : 'none';
   document.querySelectorAll('#wizSteps .wizard-step-indicator').forEach(ind => {
@@ -6919,12 +7047,13 @@ function renderWizard() {
 
   const s = wizard.check && wizard.check.storage;
   $('wizDataPath').textContent = s ? s.path : (wizard.checkError ? 'Unknown' : 'Checking…');
-  $('wizSdkPath').textContent = s ? s.sdkPath : (wizard.checkError ? 'Unknown' : 'Checking…');
+  wizardFillStorage();
   setTone($('wizStorageStatus'), wizard.checkError ? { text: 'Could not check storage. ' + wizard.checkError, tone: 'red' } : wizardStorageStatus(s));
 
   renderWizardDevice();
   renderWizardDownload();
   renderWizardReview(wizardToolsReady(p), !!failed);
+  wizardApplyRestartLock();
 }
 
 function renderWizardDevice() {
@@ -7015,6 +7144,94 @@ async function createWizardDevice() {
 }
 
 // completeWizard saves the choices and closes the wizard. It stays open on a failure.
+// wizardFillStorage writes the saved or in-use folders into the storage fields. It stops filling once the
+// user has typed, so a background render never replaces an edit. Then it refreshes the restart note.
+function wizardFillStorage() {
+  if (!wizard.storageDirty && model.info) {
+    const shown = { sdk: sdkFieldText(model.info), avd: avdFieldText(model.info) };
+    wizard.storageShown = shown;
+    if ($('wizSdkPathInput').value !== shown.sdk) $('wizSdkPathInput').value = shown.sdk;
+    if ($('wizAvdPathInput').value !== shown.avd) $('wizAvdPathInput').value = shown.avd;
+  }
+  wizardRefreshStorageNote();
+}
+
+// wizardRefreshStorageNote shows the restart note and the Restart server now button for the folders in the fields.
+// It runs on every input, so the button appears as soon as a valid, different folder is typed. It saves nothing.
+function wizardRefreshStorageNote() {
+  const restart = wizardRestartNeeded(model.info, $('wizSdkPathInput').value, $('wizAvdPathInput').value);
+  const note = wizardStorageNoteText(model.info, restart, wizard.restarting);
+  showMsg($('wizStorageNote'), note);
+  $('wizStorageRestart').classList.toggle('hidden', note === '');
+  $('wizRestartBtn').classList.toggle('hidden', !restart);
+}
+
+// wizardSaveStorage checks the two folder fields and saves only the folders the user changed, through the
+// same call the Configuration pane uses. It returns true when the step may be left.
+async function wizardSaveStorage() {
+  const sdkRaw = $('wizSdkPathInput').value;
+  const avdRaw = $('wizAvdPathInput').value;
+  const sdkErr = sdkPathError(sdkRaw);
+  const avdErr = avdPathError(avdRaw);
+  setFieldError('wizSdkPathError', sdkErr);
+  setFieldError('wizAvdPathError', avdErr);
+  if (sdkErr || avdErr) {
+    $(sdkErr ? 'wizSdkPathInput' : 'wizAvdPathInput').focus();
+    return false;
+  }
+  const body = {};
+  if (sdkRaw.trim() !== wizard.storageShown.sdk.trim()) body.sdkPath = sdkRaw.trim();
+  if (avdRaw.trim() !== wizard.storageShown.avd.trim()) body.avdPath = avdRaw.trim();
+  showMsg($('wizStorageError'), '');
+  if (Object.keys(body).length === 0) return true;
+  if (wizard.savingStorage) return false;
+  wizard.savingStorage = true;
+  $('wizNextBtn').disabled = true;
+  try {
+    const c = await apiFetch('/api/config', body);
+    model.config = c;
+    if (!model.configDirty) fillConfigForm(c);
+    // Only clear the edit flag when nothing was typed while the save ran.
+    if ($('wizSdkPathInput').value === sdkRaw && $('wizAvdPathInput').value === avdRaw) wizard.storageDirty = false;
+    await loadInfo();
+    renderWizard();
+    return true;
+  } catch (e) {
+    showMsg($('wizStorageError'), 'Could not save the folders. ' + e.message);
+    return false;
+  } finally {
+    wizard.savingStorage = false;
+    $('wizNextBtn').disabled = false;
+  }
+}
+
+// wizardGoNext leaves the current step. Step 2 saves the storage folders first and stays put if that fails.
+async function wizardGoNext() {
+  if (wizard.step === 2 && !(await wizardSaveStorage())) return;
+  selectWizardStep(wizardNextStep(wizard.step));
+}
+
+// wizardRestartFromStorage is the Restart server now button. It saves the changed folders first, through the same
+// call Next uses, then restarts without a confirmation (the button is the confirmation). The wizard stays on the
+// Storage step with its controls locked until the new server answers. Then it reloads the check, so the fields
+// show the folders in use. A failed save shows its error inline; a failed restart or a give-up shows its reason.
+async function wizardRestartFromStorage() {
+  if (wizard.restarting || wizard.savingStorage) return;
+  if (!(await wizardSaveStorage())) return;
+  wizard.restarting = true;
+  wizard.storageDirty = false; // the fields are refilled from the server once it answers
+  renderWizard();
+  let problem = '';
+  try {
+    problem = await restartServerNow();
+  } catch (err) {
+    problem = 'Could not restart the server. ' + err.message;
+  }
+  wizard.restarting = false;
+  showMsg($('wizStorageError'), problem);
+  await loadWizardCheck(); // renders the wizard again, which unlocks the controls and refills the storage fields
+}
+
 async function completeWizard(tab) {
   if (wizard.completing) return;
   wizard.completing = true;
@@ -7068,7 +7285,8 @@ function initWizard() {
     });
   });
   $('wizPrevBtn').addEventListener('click', () => selectWizardStep(wizardPrevStep(wizard.step)));
-  $('wizNextBtn').addEventListener('click', () => selectWizardStep(wizardNextStep(wizard.step)));
+  $('wizNextBtn').addEventListener('click', wizardGoNext);
+  ['wizSdkPathInput', 'wizAvdPathInput'].forEach(id => $(id).addEventListener('input', () => { wizard.storageDirty = true; wizardRefreshStorageNote(); }));
   $('wizFinishBtn').addEventListener('click', () => completeWizard(''));
   $('wizDashboardBtn').addEventListener('click', () => completeWizard('dashboard'));
   $('wizInstallToolsBtn').addEventListener('click', installPrereq);
@@ -7092,6 +7310,7 @@ function openModal(id, opener, focusTarget) {
 
 function closeModal(id) {
   if (id === 'createDeviceModal') { closeCreateDeviceModal(); return; }
+  if (id === 'setupWizardModal' && wizard.restarting) return; // Escape, the backdrop and Skip wait for the restart
   const modal = $(id);
   if (!modal || modal.classList.contains('hidden')) return;
   modal.classList.add('hidden');
@@ -7122,6 +7341,8 @@ function renderServerInfo() {
   renderListenHint();
   if (!model.configDirty) showSdkField();
   renderSdkHint();
+  if (!model.configDirty) showAvdField();
+  renderAvdHint();
 }
 
 // showSdkField writes the SDK folder into its field and remembers what it showed, so a save can tell an edit from the shown value.
@@ -7134,6 +7355,20 @@ function showSdkField() {
 function renderSdkHint() {
   const hint = $('sdkPathHint');
   const text = sdkRestartText(model.info);
+  hint.textContent = text;
+  hint.classList.toggle('hidden', text === '');
+}
+
+// showAvdField writes the virtual devices folder into its field and remembers what it showed, so a save can tell an edit from the shown value.
+function showAvdField() {
+  model.avdFieldShown = avdFieldText(model.info);
+  $('avdPathInput').value = model.avdFieldShown;
+}
+
+// renderAvdHint shows the restart line under the virtual devices folder field only when the saved folder is not the one in use.
+function renderAvdHint() {
+  const hint = $('avdPathHint');
+  const text = avdErrorText(model.info) || avdRestartText(model.info);
   hint.textContent = text;
   hint.classList.toggle('hidden', text === '');
 }
@@ -7239,6 +7474,7 @@ function readConfigForm() {
   return {
     maxRunning: $('maxRunning').value,
     sdkPath: $('sdkPathInput').value,
+    avdPath: $('avdPathInput').value,
     serverLabel: $('serverLabel').value,
     listen: $('listen').value,
     historyDays: $('historyDays').value,
@@ -7290,6 +7526,7 @@ async function saveConfig() {
   const checks = [
     ['maxRunningError', 'maxRunning', validateWholeNumber($('maxRunning').value, 1, 32)],
     ['sdkPathError', 'sdkPathInput', sdkPathError($('sdkPathInput').value)],
+    ['avdPathError', 'avdPathInput', avdPathError($('avdPathInput').value)],
     ['listenError', 'listen', validateListen($('listen').value, authEnabled())],
     ['tlsCertPathError', 'tlsCertPath', tlsErrors.cert],
     ['tlsKeyPathError', 'tlsKeyPath', tlsErrors.key],
@@ -7320,6 +7557,7 @@ async function saveConfig() {
       maxRunning: Number(snap.maxRunning),
       // An untouched field shows the folder in use when none is saved. Sending it back would pin that folder, so keep the saved value.
       sdkPath: snap.sdkPath === model.sdkFieldShown ? (saved.sdkPath || '') : snap.sdkPath.trim(),
+      avdPath: snap.avdPath === model.avdFieldShown ? (saved.avdPath || '') : snap.avdPath.trim(),
       serverLabel: snap.serverLabel.trim(),
       listen: snap.listen.trim(),
       historyDays: Number(snap.historyDays),
@@ -7355,6 +7593,7 @@ async function saveConfig() {
     if (listenNeedsRestart(model.info, c)) notes.push('Restart the server to apply the new address.');
     if (tlsSettingsChanged(saved, c)) notes.push('Restart the server to apply the HTTPS settings.');
     if (model.info && sdkRestartText({ sdkSavedPath: c.sdkPath, sdkPath: model.info.sdkPath })) notes.push('Restart the server to use the new SDK folder.');
+    if (model.info && avdRestartText({ avdSavedPath: c.avdPath, avdPath: model.info.avdPath })) notes.push('Restart the server to use the new virtual devices folder.');
     status.textContent = notes.length ? 'Saved. ' + notes.join(' ') : 'Saved.';
     loadInfo();
     loadSecurity();
@@ -7984,15 +8223,16 @@ async function confirmServerAction() {
   const btn = $('serverActionConfirmBtn');
   btn.disabled = true;
   try {
-    await apiFetch(action === 'restart' ? '/api/server/restart' : '/api/server/stop', {});
-    closeModal('serverActionModal');
-    if (action === 'stop') {
+    if (action === 'restart') {
+      await postServerRestart();
+      closeModal('serverActionModal');
+      waitForRestart();
+    } else {
+      await apiFetch('/api/server/stop', {});
+      closeModal('serverActionModal');
       serverStopped = true;
       if (eventSource) eventSource.close();
       $('hmeta').textContent = 'server stopped';
-    } else {
-      $('hmeta').textContent = 'restarting…';
-      waitForRestart();
     }
   } catch (e) {
     showMsg($('serverActionError'), e.message);
@@ -8001,10 +8241,26 @@ async function confirmServerAction() {
   }
 }
 
+// postServerRestart asks the server to restart and shows 'restarting…'. It throws when the server refuses.
+// The Configuration pane (after its confirmation) and restartServerNow both use it.
+async function postServerRestart() {
+  await apiFetch('/api/server/restart', {});
+  $('hmeta').textContent = 'restarting…';
+}
+
+// restartServerNow restarts without a confirmation, for the Setup Wizard, and waits for the new server.
+// It resolves to '' once the new server answers, or to the reason the wait gave up. It throws when the server refuses.
+async function restartServerNow() {
+  await postServerRestart();
+  return waitForRestart();
+}
+
 // waitForRestart polls until the new server answers. A reply counts only after the old server
 // was seen to go away (a failed request or a dropped event stream), so the old process
 // answering before it exits is not taken for the new one. When the saved address differs from
 // the one this page uses, it goes to the new address once this one stays silent.
+// Each poll is capped at 3 seconds: a poll that times out counts as a failed one, so a hung request cannot hold the wait.
+// It resolves to '' once the new server answers (or asks for a sign-in), and otherwise to the reason it gave up.
 async function waitForRestart() {
   const oldListen = model.info && model.info.listen ? model.info.listen : '';
   eventsDropped = false;
@@ -8013,31 +8269,35 @@ async function waitForRestart() {
   for (let i = 0; i < 80; i++) {
     let replied = false;
     try {
-      const info = await apiFetch('/api/info');
+      const info = await withTimeout(apiFetch('/api/info'), 3000, 'The server did not answer.');
       if (info && info.root) {
         replied = true;
         if (restartAnswered(sawFailure || eventsDropped, replied)) {
           model.info = info;
           $('hmeta').textContent = '';
           renderServerInfo();
+          refreshCreateForm(); // clears the pending virtual devices folder notice and re-renders the wizard
           loadConfig();
-          return;
+          return '';
         }
       }
     } catch (e) {
       if (e.status === 401 && (sawFailure || eventsDropped)) {
         // The new server is up and wants a sign-in, which the modal now asks for.
+        refreshCreateForm(); // clears the pending virtual devices folder notice, as the success path does
         $('hmeta').textContent = '';
-        return;
+        return '';
       }
       sawFailure = true;
       failures++;
       const next = restartRedirectUrl(location.protocol, location.hostname, location.host, oldListen, model.config, failures);
-      if (next) { window.location.href = next; return; }
+      if (next) { window.location.href = next; return 'Opening the server at its new address.'; }
     }
     await new Promise(r => setTimeout(r, 500));
   }
-  $('hmeta').textContent = sawFailure ? 'server not reachable' : 'restart not confirmed';
+  const problem = sawFailure ? 'server not reachable' : 'restart not confirmed';
+  $('hmeta').textContent = problem;
+  return 'The server did not answer after the restart (' + problem + '). Try again, or check the server on this Mac.';
 }
 
 // ---- Logs ----
@@ -8470,7 +8730,7 @@ function init() {
   $('deleteImageModal').addEventListener('keydown', e => trapModalFocus('deleteImageModal', e));
   $('deviceInfoModal').addEventListener('keydown', e => trapModalFocus('deviceInfoModal', e));
 
-  ['maxRunning', 'sdkPathInput', 'serverLabel', 'listen', 'historyDays', 'logPath', 'tlsCertPath', 'tlsKeyPath', 'agentMaxLeaseMin', 'intervalMinutes', 'windowMinutes', 'maxConcurrent', 'excluded', 'dailyStart', 'dailyStop']
+  ['maxRunning', 'sdkPathInput', 'avdPathInput', 'serverLabel', 'listen', 'historyDays', 'logPath', 'tlsCertPath', 'tlsKeyPath', 'agentMaxLeaseMin', 'intervalMinutes', 'windowMinutes', 'maxConcurrent', 'excluded', 'dailyStart', 'dailyStop']
     .forEach(id => $(id).addEventListener('input', () => setConfigDirty(true)));
   $('schedulerMode').addEventListener('change', () => setConfigDirty(true));
   $('schedHeadless').addEventListener('change', () => setConfigDirty(true));
@@ -8517,6 +8777,8 @@ function init() {
   $('enrollProfileDeleteBtn').addEventListener('click', confirmEnrollProfileDelete);
   $('enrollProfileDeleteModal').addEventListener('keydown', e => trapModalFocus('enrollProfileDeleteModal', e));
   $('srvRestart').addEventListener('click', e => askServerAction('restart', e.currentTarget));
+  $('wizRestartBtn').addEventListener('click', wizardRestartFromStorage);
+  $('avdPendingRestartBtn').addEventListener('click', e => askServerAction('restart', e.currentTarget));
   $('srvStop').addEventListener('click', e => askServerAction('stop', e.currentTarget));
   $('serverActionConfirmBtn').addEventListener('click', confirmServerAction);
   $('serverActionModal').addEventListener('keydown', e => trapModalFocus('serverActionModal', e));

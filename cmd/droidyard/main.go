@@ -156,6 +156,13 @@ Other
   version               print the version (also -v)
   help                  show this help
 
+Remove DroidYard (run with sudo)
+  uninstall                     remove DroidYard from this Mac: the agent, the app and the log.
+                                Keeps the devices; deletes only the downloaded SDK. A running
+                                device stops the uninstall. --yes: no question. --all: also
+                                stop the running devices and delete every device, the data
+                                folder and a custom AVD folder.
+
 Global flags, before or after the command:
   --addr URL            server address (default http://127.0.0.1:9001, or DROIDYARD_ADDR).
                         Loopback addresses only. The CLI finds out by itself whether

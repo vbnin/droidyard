@@ -306,6 +306,13 @@ func (m *Manager) agentStartClone(w http.ResponseWriter, tplName string, p agent
 		return Device{}, "", false
 	}
 	name = names[0]
+	// planBatchNames has reserved the name, as createDevice does before its
+	// folder check, so the check runs after the reservation. The caller releases
+	// the name when this returns ok false.
+	if msg := m.avdFolderRefusal(); msg != "" {
+		agentErr(w, http.StatusConflict, "conflict", "%s", msg)
+		return Device{}, name, false
+	}
 
 	act := m.beginActivity(actAgentCreate, name, "agent")
 	clone, err := m.cloneDevice(tpl.ID, name)

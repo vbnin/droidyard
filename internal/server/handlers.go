@@ -177,11 +177,20 @@ type infoView struct {
 	// in the config. They differ after a change until the server restarts.
 	SDKPath      string `json:"sdkPath"`
 	SDKSavedPath string `json:"sdkSavedPath"`
+	// AVDPath is the virtual devices folder this server uses. AVDSavedPath is
+	// the one saved in the config. They differ after a change until restart.
+	AVDPath      string `json:"avdPath"`
+	AVDSavedPath string `json:"avdSavedPath"`
+	// AVDError is the reason the saved virtual devices folder cannot be used.
+	// It is empty unless the server could not use that folder at startup.
+	AVDError string `json:"avdError"`
 }
 
 func (m *Manager) handleInfo(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	saved := m.cfg.SDKPath
+	avdSaved := m.cfg.AVDPath
+	avdErr := m.avdIgnoredReasonLocked()
 	m.mu.Unlock()
 	writeJSON(w, http.StatusOK, infoView{
 		Version:      droidyard.Version,
@@ -191,6 +200,9 @@ func (m *Manager) handleInfo(w http.ResponseWriter, r *http.Request) {
 		ADBPort:      m.emu.ADBPort,
 		SDKPath:      m.sdkRoot,
 		SDKSavedPath: saved,
+		AVDPath:      m.emu.AVDHome,
+		AVDSavedPath: avdSaved,
+		AVDError:     avdErr,
 	})
 }
 
@@ -209,6 +221,7 @@ type configPatch struct {
 	HistoryDays       *int      `json:"historyDays"`
 	LogPath           *string   `json:"logPath"`
 	SDKPath           *string   `json:"sdkPath"`
+	AVDPath           *string   `json:"avdPath"`
 	TLSEnabled        *bool     `json:"tlsEnabled"`
 	TLSCertPath       *string   `json:"tlsCertPath"`
 	TLSKeyPath        *string   `json:"tlsKeyPath"`
@@ -288,6 +301,13 @@ func (p configPatch) apply(c Config) (Config, error) {
 		}
 		c.SDKPath = v
 	}
+	if p.AVDPath != nil {
+		v := strings.TrimSpace(*p.AVDPath)
+		if err := validSDKPath(v); err != nil {
+			return c, fmt.Errorf("avdPath %v", err)
+		}
+		c.AVDPath = v
+	}
 	if p.SchedulerMode != nil {
 		if *p.SchedulerMode != modeSequential && *p.SchedulerMode != modeRandom {
 			return c, fmt.Errorf("schedulerMode must be %q or %q", modeSequential, modeRandom)
@@ -362,9 +382,10 @@ func (p configPatch) apply(c Config) (Config, error) {
 // handleSetConfig merges the fields present in the body into the config. A
 // missing field keeps its current value, and a bad one answers 400 naming it,
 // with nothing changed. A new listen address and the TLS settings apply at the
-// next restart. sdkPath is stored and applies at the next start too. logPath is
-// stored but not used yet. If the state cannot be saved, the change is rolled
-// back and the response is 500.
+// next restart. sdkPath and avdPath are stored and apply at the next start too.
+// avdPath cannot change while any device exists (409). logPath is stored but
+// not used yet. If the state cannot be saved, the change is rolled back and
+// the response is 500.
 func (m *Manager) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 	limitRead(w)
 	var in configPatch
@@ -398,7 +419,14 @@ func (m *Manager) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 		if err == nil && in.AgentTemplates != nil {
 			next.AgentTemplates = keepExistingTemplates(m.devices, next.AgentTemplates)
 		}
+		// This is an early answer only. The same check runs again under the lock
+		// that saves the config, because a device can appear in between.
+		avdBlocked := err == nil && m.avdFolderBlockedLocked(in, prev, next)
 		m.mu.Unlock()
+		if avdBlocked {
+			writeError(w, http.StatusConflict, avdFolderInUseMsg)
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -409,6 +437,13 @@ func (m *Manager) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		m.mu.Lock()
 		if reflect.DeepEqual(m.cfg, prev) {
+			// The last check before the save: a device created or a name
+			// reserved since the first check is seen here, under the same lock.
+			if m.avdFolderBlockedLocked(in, prev, next) {
+				m.mu.Unlock()
+				writeError(w, http.StatusConflict, avdFolderInUseMsg)
+				return
+			}
 			// saveLocked prunes the history in place, so keep a copy to restore.
 			prevHistory = append([]RunEvent(nil), m.history...)
 			break
@@ -469,7 +504,12 @@ func (m *Manager) checkConfigChange(in configPatch, next Config) error {
 		}
 	}
 	if in.SDKPath != nil && next.SDKPath != "" {
-		if err := checkSDKFolder(next.SDKPath); err != nil {
+		if err := checkFolder("sdkPath", next.SDKPath); err != nil {
+			return err
+		}
+	}
+	if in.AVDPath != nil && next.AVDPath != "" {
+		if err := checkFolder("avdPath", next.AVDPath); err != nil {
 			return err
 		}
 	}
@@ -479,18 +519,39 @@ func (m *Manager) checkConfigChange(in configPatch, next Config) error {
 	return nil
 }
 
-// checkSDKFolder accepts a folder that does not exist yet (the install creates
-// it) and an existing directory. A file, or a path that cannot be looked at,
-// is refused.
-func checkSDKFolder(p string) error {
+// avdFolderInUseMsg is the 409 answer when avdPath is changed while devices
+// exist. The devices live in the current folder, so they must go first.
+const avdFolderInUseMsg = "Delete all devices before changing the virtual devices folder."
+
+// avdFolderChangeBlocked reports whether the patch changes avdPath while any
+// device exists or any name is reserved for one. reserved is the number of
+// reserved names: a batch or an agent plans a name before its AVD exists.
+// Setting the same value again is not a change.
+func avdFolderChangeBlocked(in configPatch, prev, next Config, devs []Device, reserved int) bool {
+	return in.AVDPath != nil && next.AVDPath != prev.AVDPath && len(devs)+reserved > 0
+}
+
+// avdFolderBlockedLocked runs avdFolderChangeBlocked against the devices and
+// the reserved names as they are now. The caller holds m.mu. resMu is taken
+// inside it, the lock order allocMu, mu, resMu.
+func (m *Manager) avdFolderBlockedLocked(in configPatch, prev, next Config) bool {
+	m.resMu.Lock()
+	defer m.resMu.Unlock()
+	return avdFolderChangeBlocked(in, prev, next, m.devices, len(m.reservedNames))
+}
+
+// checkFolder accepts a folder that does not exist yet (the install or the
+// first device creates it) and an existing directory. A file, or a path that
+// cannot be looked at, is refused. field names the setting in the error.
+func checkFolder(field, p string) error {
 	info, err := os.Stat(p)
 	switch {
 	case os.IsNotExist(err):
 		return nil
 	case err != nil:
-		return fmt.Errorf("sdkPath cannot be read: %v", err)
+		return fmt.Errorf("%s cannot be read: %v", field, err)
 	case !info.IsDir():
-		return errors.New("sdkPath must be a folder, not a file")
+		return fmt.Errorf("%s must be a folder, not a file", field)
 	}
 	return nil
 }

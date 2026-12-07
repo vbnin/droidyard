@@ -304,6 +304,56 @@ func TestPostinstallFailsWhenTheBinaryIsMissing(t *testing.T) {
 	mustNotExist(t, m.plist())
 }
 
+// The dashboard step (step 4) waits for the server and opens a tab as the
+// console user. Test mode skips it, so these tests check the script text and
+// that a test-mode run never reaches it.
+func TestPostinstallSkipsTheDashboardInTestMode(t *testing.T) {
+	m := newFakeMac(t)
+	m.postinstall(t)
+	if calls := m.callLog(t); strings.Contains(calls, "asuser") {
+		t.Errorf("test mode ran the dashboard step:\n%s", calls)
+	}
+}
+
+func TestPostinstallDashboardStepIsWired(t *testing.T) {
+	b, err := os.ReadFile("scripts/postinstall")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(b)
+	const marker = "# 4. Open the dashboard."
+	idx := strings.Index(script, marker)
+	if idx < 0 {
+		t.Fatalf("step 4 marker %q missing", marker)
+	}
+	if boot := strings.Index(script, "launchctl bootstrap"); boot < 0 || boot > idx {
+		t.Errorf("step 4 must come after the bootstrap call")
+	}
+	step := script[idx:]
+	for _, want := range []string{
+		`if [ -z "$PREFIX" ]; then`,                         // skipped in test mode
+		`launchctl asuser "$uid" sudo -H -u "$user" "$BIN"`, // console user, GUI session
+		`run_as_user status --json`,                         // readiness check
+		`run_as_user open ||`,                               // dashboard open, failure tolerated
+		`while [ "$i" -lt 20 ]; do`,                         // 20 s limit
+		`sleep 1`,                                           // one-second poll
+		`Check the log: $log`,                               // message with the log path
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("step 4 is missing %q", want)
+		}
+	}
+	if strings.Contains(step, "9001") {
+		t.Errorf("step 4 must not hardcode the default port 9001")
+	}
+	if strings.Contains(script, "set -e") {
+		t.Errorf("postinstall must not use set -e: a failed step would fail the install")
+	}
+	if !strings.HasSuffix(strings.TrimSpace(script), "\nexit 0") {
+		t.Errorf("postinstall must end with exit 0")
+	}
+}
+
 // ---- uninstall --------------------------------------------------------------
 
 // installed runs postinstall and adds the log file a running agent would have made.

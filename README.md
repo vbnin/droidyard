@@ -4,7 +4,7 @@ DroidYard is a local web console and command line tool for creating and managing
 
 DroidYard runs on macOS and manages Android emulators.
 
-Current release: **1.0.0** · [Changelog](CHANGELOG.md)
+Current release: **1.0.1** · [Changelog](CHANGELOG.md)
 
 <p align="center">
   <img src="assets/screenshots/dashboard.png" alt="DroidYard dashboard" width="900">
@@ -27,13 +27,13 @@ DroidYard manages devices on one Mac. There is no multi-host mode.
 
 ### 1. Install DroidYard
 
-Download `DroidYard-1.0.0.pkg` from the [release page](https://github.com/vbnin/droidyard/releases).
+Download `DroidYard-1.0.1.pkg` from the [release page](https://github.com/vbnin/droidyard/releases).
 
 Open the package in Finder or install it from Terminal:
 
 ```sh
 cd "$HOME/Downloads"
-sudo installer -pkg "./DroidYard-1.0.0.pkg" -target /
+sudo installer -pkg "./DroidYard-1.0.1.pkg" -target /
 ```
 
 The package installs:
@@ -42,7 +42,7 @@ The package installs:
 - `/usr/local/bin/droidyard`, a link to the program
 - `~/Library/LaunchAgents/com.droidyard.agent.plist`, a launch agent that starts DroidYard at login and keeps it running
 
-It starts DroidYard for the logged-in user. It does not open the browser. The package is signed and notarized by Apple.
+When the installer finishes, it starts DroidYard for the logged-in user and opens the dashboard in a new browser tab. If port 9001 is used by another program, DroidYard uses the next free port (9002, 9003 and so on) and remembers it. The package is signed with a Developer ID certificate.
 
 Your devices, settings and downloaded SDK live in `~/Library/Application Support/DroidYard`. The installer never touches that folder.
 
@@ -52,7 +52,7 @@ Your devices, settings and downloaded SDK live in `~/Library/Application Support
 droidyard open
 ```
 
-This opens http://127.0.0.1:9001 in your browser. If DroidYard is stopped, `droidyard open` starts it first.
+This opens the dashboard (http://127.0.0.1:9001 unless the port changed) in your browser. If DroidYard is stopped, `droidyard open` starts it first. The installer already did this once for you.
 
 ### 3. Install the SDK tools and a system image
 
@@ -193,8 +193,8 @@ DroidYard refuses flags that it sets itself, and flags that reach the emulator's
 
 The Configuration tab has these panels. Click Save configuration to keep changes; a bar shows "Unsaved changes" until you do.
 
-- **Setup Wizard.** At the top. Click Launch Setup Wizard for a five-step guide: Environment (your Mac, the emulator and platform tools with Install Missing Tools, and the agentic AI switch), Storage (the data and SDK folders and the free disk space, 10 GB or more is recommended), Download images (pick a system image from the list and click Download), First device (pick an installed system image and a name, then Create Device, or click Install an image first to go back to the download step) and Review. Click Complete setup to save your choices. It opens by itself once per browser session on a fresh install with no devices; Escape or Skip closes it without completing. Tab stays inside the wizard while it is open.
-- **Android SDK Settings.** Shows the emulator and platform tools, with Install Missing Tools and a progress bar. The SDK folder field points DroidYard at an existing SDK, for example `/Library/Android/SDK`; click Restart server to use a new folder. Max running devices sets how many devices can run at once (4 on a new server). Sections on this tab fold and unfold when you click their title.
+- **Setup Wizard.** At the top. Click Launch Setup Wizard for a five-step guide: Environment (your Mac, the emulator and platform tools with Install Missing Tools, and the agentic AI switch), Storage (the Android SDK folder and the Virtual devices folder, both editable and defaulting to the DroidYard data folder, and the free disk space, 10 GB or more is recommended; a changed folder shows a Restart server now button, which saves the folders, restarts without asking and brings you back to this step), Download images (pick a system image from the list and click Download), First device (pick an installed system image and a name, then Create Device, or click Install an image first to go back to the download step) and Review. Click Complete setup to save your choices. It opens by itself once per browser session on a fresh install with no devices; Escape or Skip closes it without completing. Tab stays inside the wizard while it is open.
+- **Android SDK Settings.** Shows the emulator and platform tools, with Install Missing Tools and a progress bar. The SDK folder field points DroidYard at an existing SDK, for example `/Library/Android/SDK`; click Restart server to use a new folder. The Virtual devices folder field sets where devices are stored (the DroidYard data folder by default, for example change it to `/Users/Shared/Android_VMs`). It applies after Restart server, and until then DroidYard refuses to create or clone devices so none lands in the old folder. It can only change while there are no devices. Max running devices sets how many devices can run at once (4 on a new server). Sections on this tab fold and unfold when you click their title.
 - **Device Scheduler.** Keeps devices busy on its own. Set the Run interval (the shortest wait between starts), the Run window (how long each device runs), Max concurrent, the Selection mode (Sequential goes through your devices in the order you created them, Random picks any), Excluded names (one per line or comma separated), and optionally Daily hours (a window such as 22:00 to 06:00 that crosses midnight works). Click Pause scheduler or Resume scheduler to switch it at once; it starts paused. The status line shows the next start. Switch on Headless mode to start scheduled devices without an emulator window (off by default, like Tart Oven). The scheduler stops only the devices it started, and never touches one you started yourself. Max running devices under Android SDK Settings always applies. Devices it starts show as "scheduler" in the Run history.
 - **Server Settings.** Server label (shown in the header instead of the Mac's name), Listen host:port, History retention (days), and under Advanced the Log file path. A new listen address applies after you click Restart server. A network address (anything but 127.0.0.1, ::1 or localhost) needs an access token first, see [Security](#security). The page says "Restart to apply" until then. A saved listen address is used by `droidyard serve`; `droidyard start` and `droidyard open` bind the address given by `--addr` (default 127.0.0.1:9001). The Log file path is saved but not used yet; the server log stays in the data folder as server.log. Launch at login starts DroidYard when you log in: switching it on writes `~/Library/LaunchAgents/com.droidyard.agent.plist` and takes effect at your next login (it is refused when the running copy of DroidYard sits in a temporary folder). Restart server and Stop server leave running devices running. A restarted server finds them again.
 - **adb port.** DroidYard's adb server uses port 5038 unless you set `DROIDYARD_ADB_PORT` to another port from 1024 to 65535 (not 5037) before `droidyard serve`, `start` or `restart`; `GET /api/info` shows the port in use.
@@ -316,7 +316,7 @@ Then read the logs. The launch agent writes to `~/Library/Logs/DroidYard.log`, a
 
 ### Port 9001 is already in use
 
-Another program is using the address. Start DroidYard on a different one, for example `droidyard start -listen 127.0.0.1:9002`, and point the other commands at it with `--addr http://127.0.0.1:9002` or the `DROIDYARD_ADDR` variable.
+When DroidYard starts without an address you gave and another program holds the port, it moves to the next free port by itself (up to 50 higher), saves it and logs `port 9001 is used by another program; using port 9002`; `droidyard open` and the other commands find it through the saved address. It never moves off a port that another DroidYard holds. If you gave the address yourself (`-listen` or `--addr`), the start fails instead. Start DroidYard on a different address, for example `droidyard start -listen 127.0.0.1:9002`, and point the other commands at it with `--addr http://127.0.0.1:9002` or the `DROIDYARD_ADDR` variable.
 
 ### adb does not see a device, or another adb server gets in the way
 
@@ -348,7 +348,16 @@ The device uses a Google APIs image, which has no Play Store. Create the device 
 
 ## Uninstall DroidYard
 
-`scripts/uninstall-droidyard.sh` removes DroidYard. Run it from the repository with `sudo`:
+Run `sudo droidyard uninstall`. It lists what it will remove, asks `Continue? [y/N]` (add `--yes` to skip the question), stops the launch agent and the server, then removes the launch agent, the `/usr/local/bin/droidyard` link, the app folder, the server log, the installer receipt and the downloaded Android SDK in the data folder. Your virtual devices, settings and the device files stay, so a later install picks them up again. It refuses to run while devices are running.
+
+```sh
+sudo droidyard uninstall          # keeps your virtual devices and settings
+sudo droidyard uninstall --all    # also stops devices, then deletes the whole data folder
+```
+
+`--all` also deletes the virtual devices in a custom Virtual devices folder (only the device files; the folder stays if it holds other files). `droidyard uninstall <device> <package>` still removes an app from a device.
+
+From a clone of the repository, `scripts/uninstall-droidyard.sh` does the same without the program:
 
 ```sh
 sudo ./scripts/uninstall-droidyard.sh
