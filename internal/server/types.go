@@ -76,6 +76,12 @@ type Device struct {
 	// first boot (autoenroll.go). The boot clears it before the run is queued, so
 	// it is empty after that. Old state files load with "". Omitted when empty.
 	AutoEnroll string `json:"autoEnroll,omitempty"`
+	// EnrollProfile is the name (not the token or link) of the enrollment profile
+	// whose enrollment last succeeded on this device. It is set by a successful
+	// enrollment (enrolldevice.go), cleared by a wipe, and cleared when a probe
+	// finds no management and no enrollment is running (devstatus.go). A clone does
+	// not copy it. Old state files load with "". Omitted when empty.
+	EnrollProfile string `json:"enrollProfile,omitempty"`
 	// Lease is set only for a device an agent created. The lease checker
 	// (lease.go) deletes such a device when the lease ends. Omitted when nil.
 	Lease *Lease `json:"lease,omitempty"`

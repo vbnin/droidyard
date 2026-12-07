@@ -3,8 +3,10 @@ package packaging
 // These tests run the install and uninstall scripts against a fake root. Every
 // system path (/Library, /usr/local, the home folder) moves under a temporary
 // folder through DROIDYARD_INSTALL_ROOT, and fake launchctl, pkill, pkgutil,
-// id and stat go first on PATH. Nothing here touches this Mac's real user
-// session, launchd or receipts.
+// id and stat go first on PATH. The installed droidyard is a fake shell script
+// too. It and fake launchctl share state files, so a test can start an old
+// server, make a stop fail, or make bootstrap fail. Nothing here touches this
+// Mac's real user session, launchd, receipts or server.
 
 import (
 	"bytes"
@@ -21,13 +23,125 @@ const (
 	testUID  = "501"
 	appBin   = "/Library/Application Support/DroidYard/droidyard"
 	agentLbl = "com.droidyard.agent"
+
+	newVersion = "0.1.0-dev23" // the version the installer lays down
+	oldVersion = "0.1.0-dev22" // an older server an upgrade has to replace
 )
+
+// fakeDroidyardBody is the body of the installed CLI and its server. The fake
+// binary sets VERSION on line 2 (see fakeBinary), and fake launchctl reads that
+// line when it starts a server.
+//
+// State lives in $FAKE_STATE: "server" holds the version of the answering server
+// (absent when none answers), "agent" marks a server started by launchd, and
+// "stubborn" makes `stop` fail. `open` starts a server (not an agent) when none
+// answers, as the real one does. Every call is appended to calls.log.
+const fakeDroidyardBody = `
+S="$FAKE_STATE"
+echo "droidyard $*" >> "$S/calls.log"
+case "$1" in
+    version)
+        echo "$VERSION"
+        ;;
+    status)
+        if [ -f "$S/server" ]; then
+            printf '{\n  "running": true,\n  "version": "%s"\n}\n' "$(cat "$S/server")"
+            exit 0
+        fi
+        echo '{"running": false}'
+        exit 1
+        ;;
+    stop)
+        if [ ! -f "$S/server" ]; then
+            echo "DroidYard is not running"
+            exit 0
+        fi
+        if [ -f "$S/stubborn" ]; then
+            echo "the server still answers after a stop request" >&2
+            exit 1
+        fi
+        rm -f "$S/server" "$S/agent"
+        echo "DroidYard is stopped"
+        exit 0
+        ;;
+    open)
+        if [ ! -f "$S/server" ]; then echo "$VERSION" > "$S/server"; fi
+        v=$(cat "$S/server" 2>/dev/null)
+        echo "droidyard open-server=$v" >> "$S/calls.log"
+        exit 0
+        ;;
+    *)
+        echo "fake droidyard: unexpected $*" >&2
+        exit 2
+        ;;
+esac
+`
+
+// fakeLaunchctl records every call. The service is registered while the
+// "registered" state file exists. bootstrap starts a server, as launchd would,
+// unless one already answers. "bootstrap_fails" holds a count of bootstrap
+// failures to emulate (-1 means every bootstrap fails). "rogue" holds a version
+// that answers right after a bootstrap, as an old server would. "disabled" holds
+// the word print-disabled shows after the label ("disabled" or "true", as launchd
+// prints it). Without the file the label reads "enabled". enable clears the file.
+const fakeLaunchctlBody = `
+S="$FAKE_STATE"
+echo "launchctl $*" >> "$S/calls.log"
+case "$1" in
+    print)
+        [ -f "$S/registered" ]
+        ;;
+    print-disabled)
+        if [ -f "$S/disabled" ]; then
+            echo "\"com.droidyard.agent\" => $(cat "$S/disabled")"
+        else
+            echo "\"com.droidyard.agent\" => enabled"
+        fi
+        exit 0
+        ;;
+    enable)
+        rm -f "$S/disabled"
+        exit 0
+        ;;
+    bootout)
+        if [ -f "$S/registered" ]; then
+            rm -f "$S/registered"
+            if [ -f "$S/agent" ]; then rm -f "$S/server" "$S/agent"; fi
+        fi
+        exit 0
+        ;;
+    bootstrap)
+        if [ -f "$S/bootstrap_fails" ]; then
+            n=$(cat "$S/bootstrap_fails")
+            if [ "$n" -ne 0 ]; then
+                if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$S/bootstrap_fails"; fi
+                echo "Bootstrap failed: 5: Input/output error" >&2
+                exit 5
+            fi
+        fi
+        touch "$S/registered"
+        if [ ! -f "$S/server" ]; then
+            sed -n 's/^VERSION="\(.*\)"$/\1/p' "$FAKE_BIN" > "$S/server"
+            touch "$S/agent"
+        fi
+        if [ -f "$S/rogue" ]; then cp "$S/rogue" "$S/server"; fi
+        exit 0
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+`
 
 // fakeMac is one temporary root plus the stub tools for it.
 type fakeMac struct {
 	prefix string // stands in for /
-	stubs  string // first on PATH
+	stubs  string // first on PATH; also holds the fake state files
 	calls  string // every stub appends one line here
+}
+
+func fakeBinary(version string) string {
+	return "#!/bin/sh\nVERSION=\"" + version + "\"\n" + fakeDroidyardBody
 }
 
 func newFakeMac(t *testing.T) *fakeMac {
@@ -38,19 +152,20 @@ func newFakeMac(t *testing.T) *fakeMac {
 	m := &fakeMac{prefix: t.TempDir(), stubs: t.TempDir()}
 	m.calls = filepath.Join(m.stubs, "calls.log")
 
-	// launchctl, pkill and pkgutil only record their arguments.
-	for _, tool := range []string{"launchctl", "pkill", "pkgutil"} {
+	// pkill and pkgutil only record their arguments.
+	for _, tool := range []string{"pkill", "pkgutil"} {
 		writeFile(t, filepath.Join(m.stubs, tool), 0o755,
 			"#!/bin/sh\necho \""+tool+" $*\" >> '"+m.calls+"'\nexit 0\n")
 	}
+	writeFile(t, filepath.Join(m.stubs, "launchctl"), 0o755, "#!/bin/sh"+fakeLaunchctlBody)
 	// id always says 501 (not root). stat reports the console user, which a test
 	// can change with FAKE_CONSOLE_USER.
 	writeFile(t, filepath.Join(m.stubs, "id"), 0o755, "#!/bin/sh\necho 501\n")
 	writeFile(t, filepath.Join(m.stubs, "stat"), 0o755,
 		"#!/bin/sh\necho \"${FAKE_CONSOLE_USER-"+testUser+"}\"\n")
 
-	// What the installer lays down before postinstall runs.
-	writeFile(t, filepath.Join(m.prefix, appBin), 0o755, "#!/bin/sh\nexit 0\n")
+	// What the installer lays down before postinstall runs: the new binary.
+	writeFile(t, filepath.Join(m.prefix, appBin), 0o755, fakeBinary(newVersion))
 	// The user's data folder must survive every script run.
 	m.writeData(t, "keep me")
 	return m
@@ -93,6 +208,11 @@ func (m *fakeMac) run(t *testing.T, interp, script, stdin string, extraEnv []str
 		"HOME=" + filepath.Join(m.prefix, "Users", testUser),
 		"DROIDYARD_INSTALL_ROOT=" + m.prefix,
 		"SUDO_USER=" + testUser,
+		// The fakes' state and the installed fake binary.
+		"FAKE_STATE=" + m.stubs,
+		"FAKE_BIN=" + filepath.Join(m.prefix, appBin),
+		// No real waiting in tests. A test that needs a count sets it in extraEnv.
+		"DROIDYARD_PI_SLEEP=0",
 	}, extraEnv...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out bytes.Buffer
@@ -304,50 +424,284 @@ func TestPostinstallFailsWhenTheBinaryIsMissing(t *testing.T) {
 	mustNotExist(t, m.plist())
 }
 
-// The dashboard step (step 4) waits for the server and opens a tab as the
-// console user. Test mode skips it, so these tests check the script text and
-// that a test-mode run never reaches it.
-func TestPostinstallSkipsTheDashboardInTestMode(t *testing.T) {
-	m := newFakeMac(t)
-	m.postinstall(t)
-	if calls := m.callLog(t); strings.Contains(calls, "asuser") {
-		t.Errorf("test mode ran the dashboard step:\n%s", calls)
+// ---- upgrade over an older server ------------------------------------------
+
+// setState writes one of the fake state files (see fakeDroidyardBody).
+func (m *fakeMac) setState(t *testing.T, name, content string) {
+	t.Helper()
+	writeFile(t, filepath.Join(m.stubs, name), 0o644, content)
+}
+
+// oldServer makes an older server answer. With agent, launchd runs it and the
+// agent is registered. Without it, someone started it by hand.
+func (m *fakeMac) oldServer(t *testing.T, agent bool) {
+	t.Helper()
+	m.setState(t, "server", oldVersion+"\n")
+	if agent {
+		m.setState(t, "agent", "")
+		m.setState(t, "registered", "")
 	}
 }
 
-func TestPostinstallDashboardStepIsWired(t *testing.T) {
+// count is how many times s appears in calls.
+func count(calls, s string) int {
+	return strings.Count(calls, s)
+}
+
+// position is the index of the first s in calls, or -1.
+func position(calls, s string) int {
+	return strings.Index(calls, s)
+}
+
+func TestPostinstallCleanInstallStartsAndOpensOnce(t *testing.T) {
+	m := newFakeMac(t)
+	out := m.postinstall(t)
+
+	calls := m.callLog(t)
+	if n := count(calls, "droidyard open-server="); n != 1 {
+		t.Errorf("open ran %d times, want 1:\n%s", n, calls)
+	}
+	if !strings.Contains(calls, "droidyard open-server="+newVersion+"\n") {
+		t.Errorf("open did not run against the new version %s:\n%s", newVersion, calls)
+	}
+	if strings.Contains(calls, "asuser") {
+		t.Errorf("test mode used launchctl asuser:\n%s", calls)
+	}
+	if strings.Contains(out, "DroidYard:") {
+		t.Errorf("clean install printed a message:\n%s", out)
+	}
+}
+
+func TestPostinstallUpgradeStopsAnAgentServerFirst(t *testing.T) {
+	m := newFakeMac(t)
+	m.oldServer(t, true)
+	out := m.postinstall(t)
+
+	calls := m.callLog(t)
+	stop := position(calls, "droidyard stop\n")
+	bootout := position(calls, "launchctl bootout gui/"+testUID+"/"+agentLbl+"\n")
+	boot := position(calls, "launchctl bootstrap gui/"+testUID+" "+m.plist()+"\n")
+	if stop < 0 || bootout < 0 || boot < 0 || stop > bootout || bootout > boot {
+		t.Errorf("want stop, bootout, bootstrap in that order:\n%s", calls)
+	}
+	if count(calls, "open-server="+oldVersion) != 0 {
+		t.Errorf("the old server was opened:\n%s", calls)
+	}
+	if !strings.Contains(calls, "droidyard open-server="+newVersion+"\n") {
+		t.Errorf("open did not run against the new version:\n%s", calls)
+	}
+	if strings.Contains(out, "DroidYard:") {
+		t.Errorf("upgrade printed a message:\n%s", out)
+	}
+}
+
+func TestPostinstallUpgradeStopsAHandStartedServerBeforeBootout(t *testing.T) {
+	m := newFakeMac(t)
+	m.oldServer(t, false)
+	m.postinstall(t)
+
+	calls := m.callLog(t)
+	stop := position(calls, "droidyard stop\n")
+	bootout := position(calls, "launchctl bootout")
+	boot := position(calls, "launchctl bootstrap")
+	if stop < 0 || bootout < 0 || boot < 0 || stop > bootout || bootout > boot {
+		t.Errorf("want stop before bootout before bootstrap:\n%s", calls)
+	}
+	// Open runs only once the new version answers, so the logged version is the new one.
+	if count(calls, "droidyard open-server=") != 1 || !strings.Contains(calls, "droidyard open-server="+newVersion+"\n") {
+		t.Errorf("open must run once, after the new version answers:\n%s", calls)
+	}
+}
+
+func TestPostinstallRetriesABootstrapThatFailsWithInputOutput(t *testing.T) {
+	m := newFakeMac(t)
+	m.oldServer(t, true)
+	m.setState(t, "bootstrap_fails", "2\n")
+	out := m.postinstall(t)
+
+	calls := m.callLog(t)
+	if n := count(calls, "launchctl bootstrap "); n != 3 {
+		t.Errorf("bootstrap ran %d times, want 3 (two failures, then success):\n%s", n, calls)
+	}
+	if strings.Contains(out, "DroidYard:") {
+		t.Errorf("a retried bootstrap printed a message:\n%s", out)
+	}
+	if !strings.Contains(calls, "droidyard open-server="+newVersion+"\n") {
+		t.Errorf("open did not run after the retry succeeded:\n%s", calls)
+	}
+}
+
+func TestPostinstallReportsABootstrapThatNeverWorks(t *testing.T) {
+	m := newFakeMac(t)
+	m.oldServer(t, true)
+	m.setState(t, "bootstrap_fails", "-1\n")
+	out := m.postinstall(t) // exit 0 is checked by postinstall
+
+	calls := m.callLog(t)
+	if n := count(calls, "launchctl bootstrap "); n != 5 {
+		t.Errorf("bootstrap ran %d times, want 5:\n%s", n, calls)
+	}
+	want := "DroidYard: launchctl could not load " + m.plist()
+	if !strings.Contains(out, want) {
+		t.Errorf("missing the load failure message %q in:\n%s", want, out)
+	}
+	if strings.Contains(calls, "open-server=") {
+		t.Errorf("open ran although the agent did not load:\n%s", calls)
+	}
+}
+
+func TestPostinstallDoesNotOpenAnOldServerThatCannotBeStopped(t *testing.T) {
+	m := newFakeMac(t)
+	m.oldServer(t, false)
+	m.setState(t, "stubborn", "")
+	out := m.postinstall(t) // exit 0 is checked by postinstall
+
+	calls := m.callLog(t)
+	if !strings.Contains(out, "DroidYard: the old server is still running. Run: droidyard stop, then: launchctl bootstrap gui/"+testUID+" "+m.plist()) {
+		t.Errorf("missing the still-running message in:\n%s", out)
+	}
+	if !strings.Contains(out, "run droidyard stop by hand with --addr") {
+		t.Errorf("missing the --addr hint in:\n%s", out)
+	}
+	if strings.Contains(calls, "launchctl bootstrap") {
+		t.Errorf("the new agent was bootstrapped over a running old server:\n%s", calls)
+	}
+	if strings.Contains(calls, "open-server=") {
+		t.Errorf("open ran against the old server:\n%s", calls)
+	}
+}
+
+func TestPostinstallDoesNotOpenAnOlderServerAfterBootstrap(t *testing.T) {
+	m := newFakeMac(t)
+	// The new agent starts, but an old server answers in its place.
+	m.setState(t, "rogue", oldVersion+"\n")
+	out := m.postinstall(t) // exit 0 is checked by postinstall
+
+	calls := m.callLog(t)
+	want := "DroidYard: an older server (" + oldVersion + ") is still running; the new one did not start. Check the log: " + m.logFile()
+	if !strings.Contains(out, want) {
+		t.Errorf("missing %q in:\n%s", want, out)
+	}
+	if strings.Contains(calls, "open-server=") {
+		t.Errorf("open ran against the older server:\n%s", calls)
+	}
+}
+
+// Launch at login switched off: launchd keeps the label disabled. The upgrade
+// still stops the old server, but it must not bootstrap or enable the agent. It
+// opens a server for this session only.
+func TestPostinstallLaunchAtLoginOffStaysOff(t *testing.T) {
+	for _, style := range []string{"disabled", "true"} {
+		t.Run(style, func(t *testing.T) {
+			m := newFakeMac(t)
+			m.oldServer(t, true)
+			m.setState(t, "disabled", style+"\n")
+			out := m.postinstall(t)
+
+			calls := m.callLog(t)
+			stop := position(calls, "droidyard stop\n")
+			bootout := position(calls, "launchctl bootout gui/"+testUID+"/"+agentLbl+"\n")
+			if stop < 0 || bootout < 0 || stop > bootout {
+				t.Errorf("want stop before bootout:\n%s", calls)
+			}
+			if n := count(calls, "launchctl bootstrap"); n != 0 {
+				t.Errorf("a disabled agent was bootstrapped %d times:\n%s", n, calls)
+			}
+			if n := count(calls, "launchctl enable"); n != 0 {
+				t.Errorf("a disabled agent was enabled %d times:\n%s", n, calls)
+			}
+			if n := count(calls, "droidyard open-server="); n != 1 {
+				t.Errorf("open ran %d times, want 1:\n%s", n, calls)
+			}
+			if !strings.Contains(calls, "droidyard open-server="+newVersion+"\n") {
+				t.Errorf("open did not run against the new version:\n%s", calls)
+			}
+			want := "DroidYard: Launch at login is off, so the server was started for this session only."
+			if !strings.Contains(out, want) {
+				t.Errorf("missing %q in:\n%s", want, out)
+			}
+		})
+	}
+}
+
+// With Launch at login on, the label is enabled before it is bootstrapped.
+func TestPostinstallEnablesBeforeBootstrapWhenLaunchAtLoginIsOn(t *testing.T) {
+	m := newFakeMac(t)
+	m.oldServer(t, true)
+	m.postinstall(t)
+
+	calls := m.callLog(t)
+	enable := position(calls, "launchctl enable gui/"+testUID+"/"+agentLbl+"\n")
+	boot := position(calls, "launchctl bootstrap")
+	if enable < 0 || boot < 0 || enable > boot {
+		t.Errorf("want enable before bootstrap:\n%s", calls)
+	}
+}
+
+// Each readiness poll makes one status call. The budget is one per poll (the
+// poll count plus one) and three fixed checks around the waits.
+func TestPostinstallAsksOneStatusPerPoll(t *testing.T) {
+	m := newFakeMac(t)
+	m.setState(t, "rogue", oldVersion+"\n") // an older server answers every poll
+	m.postinstall(t, "DROIDYARD_PI_WAIT_READY=5")
+
+	calls := m.callLog(t)
+	if n := count(calls, "droidyard status"); n > 5+1+3 {
+		t.Errorf("status ran %d times for 5 readiness polls:\n%s", n, calls)
+	}
+}
+
+// The dashboard step runs in test mode too, through the fake binary. Here we
+// check the script text the step depends on.
+func TestPostinstallUpgradeStepsAreWired(t *testing.T) {
 	b, err := os.ReadFile("scripts/postinstall")
 	if err != nil {
 		t.Fatal(err)
 	}
 	script := string(b)
-	const marker = "# 4. Open the dashboard."
-	idx := strings.Index(script, marker)
-	if idx < 0 {
-		t.Fatalf("step 4 marker %q missing", marker)
-	}
-	if boot := strings.Index(script, "launchctl bootstrap"); boot < 0 || boot > idx {
-		t.Errorf("step 4 must come after the bootstrap call")
-	}
-	step := script[idx:]
-	for _, want := range []string{
-		`if [ -z "$PREFIX" ]; then`,                         // skipped in test mode
-		`launchctl asuser "$uid" sudo -H -u "$user" "$BIN"`, // console user, GUI session
-		`run_as_user status --json`,                         // readiness check
-		`run_as_user open ||`,                               // dashboard open, failure tolerated
-		`while [ "$i" -lt 20 ]; do`,                         // 20 s limit
-		`sleep 1`,                                           // one-second poll
-		`Check the log: $log`,                               // message with the log path
-	} {
-		if !strings.Contains(step, want) {
-			t.Errorf("step 4 is missing %q", want)
+
+	order := func(first, second string) {
+		t.Helper()
+		i, j := strings.Index(script, first), strings.Index(script, second)
+		if i < 0 || j < 0 || i > j {
+			t.Errorf("%q must come before %q", first, second)
 		}
 	}
-	if strings.Contains(step, "9001") {
-		t.Errorf("step 4 must not hardcode the default port 9001")
+	order("run_as_user() {", "run_as_user stop")
+	order("launchctl print-disabled", "run_as_user stop")
+	order("run_as_user stop", `launchctl bootout "gui/$uid/$LABEL"`)
+	order(`launchctl bootout "gui/$uid/$LABEL"`, `launchctl bootstrap "gui/$uid"`)
+	order(`launchctl bootstrap "gui/$uid"`, "# 4. Open the dashboard")
+
+	for _, want := range []string{
+		"DROIDYARD_PI_WAIT_STOP",
+		"DROIDYARD_PI_WAIT_READY",
+		"DROIDYARD_PI_BOOTSTRAP_TRIES",
+		"DROIDYARD_PI_SLEEP",
+		`launchctl print "gui/$uid/$LABEL"`,   // service gone
+		`launchctl print-disabled "gui/$uid"`, // Launch at login switched off
+		`ask_status`,                          // one status call per poll
+		`run_as_user version`,                 // the installed version
+		`run_as_user open ||`,                 // dashboard open, failure tolerated
+		`an older server (`,                   // message for another version
+		`Check the log: $log`,                 // message with the log path
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("postinstall is missing %q", want)
+		}
 	}
-	if strings.Contains(script, "set -e") {
-		t.Errorf("postinstall must not use set -e: a failed step would fail the install")
+	// Test mode runs the same steps, so nothing skips them.
+	if strings.Contains(script, `if [ -z "$PREFIX" ]; then`) {
+		t.Errorf("a test-mode skip would hide the upgrade steps")
+	}
+	step := script[strings.Index(script, "# 3. Stop"):]
+	if strings.Contains(step, "9001") {
+		t.Errorf("steps 3 and 4 must not hardcode the default port 9001")
+	}
+	for _, banned := range []string{"pkill", "killall", "set -e"} {
+		if strings.Contains(script, banned) {
+			t.Errorf("postinstall must not contain %q", banned)
+		}
 	}
 	if !strings.HasSuffix(strings.TrimSpace(script), "\nexit 0") {
 		t.Errorf("postinstall must end with exit 0")

@@ -7,14 +7,27 @@
 #      com.droidyard.agent.plist. It runs `droidyard serve` with the defaults
 #      (127.0.0.1:9001, data folder ~/Library/Application Support/DroidYard)
 #      and logs to ~/Library/Logs/DroidYard.log.
-#   3. Loads that agent into the user's GUI session with launchctl.
-#   4. Waits up to 20 s for the server to answer `droidyard status --json`, then
-#      runs `droidyard open` as the user in their GUI session, so a new browser
-#      tab shows the dashboard. If the server does not answer, it prints the log
-#      path. Step 4 never makes the script fail. It does not run in test mode.
+#   3. Stops an older server, then loads the agent into the user's GUI session.
+#      The older server is asked to stop through its own API (`droidyard stop`
+#      as the user), so a server started by hand and one run by the agent are
+#      both replaced. Then the old service is booted out and the script waits
+#      until it is gone. launchd can still refuse a bootstrap while the old
+#      service shuts down, so the bootstrap is retried. If an old server still
+#      answers after the wait, nothing new is started and the script prints the
+#      commands to run by hand. If Launch at login is off (launchd has the label
+#      disabled), the agent is neither bootstrapped nor enabled, and `droidyard
+#      open` starts a server for this session only.
+#   4. Waits for the new server to answer `droidyard status --json` with the
+#      version of the installed binary (`droidyard version`). Then it runs
+#      `droidyard open` as the user in their GUI session, so a new browser tab
+#      shows the dashboard. A server of another version is never opened. If the
+#      new server does not answer, the script prints the log path.
 #
-# It never touches the data folder (~/Library/Application Support/DroidYard).
-# The server creates and owns that folder.
+# Steps 3 and 4 never fail the install: every path after the LaunchAgent is
+# written exits 0, and the messages say what to do. Earlier hard failures (no
+# binary, a folder that cannot be created, an invalid plist) still exit 1. The
+# script never touches the data folder (~/Library/Application Support/DroidYard).
+# The server creates and owns that folder. It never kills a process by name.
 #
 # Installer passes: $1 package path, $2 install location, $3 target volume
 # ("/" when installing onto the running system). On any other volume nothing is
@@ -22,13 +35,28 @@
 #
 # DROIDYARD_INSTALL_ROOT is for the test suite only. It moves every system and
 # user path under that folder, so a test never writes to /Library, /usr/local or
-# a real home. Installer never sets it.
+# a real home. In that mode the commands run as the current user, and "$BIN" is
+# the fake binary under that folder. Installer never sets it.
+#
+# Test-only waits, each a whole number. Installer never sets them:
+#   DROIDYARD_PI_WAIT_STOP        polls for the old server and its service to go (15)
+#   DROIDYARD_PI_WAIT_READY       polls for the new server to answer (30)
+#   DROIDYARD_PI_BOOTSTRAP_TRIES  launchctl bootstrap attempts (5)
+#   DROIDYARD_PI_SLEEP            seconds between polls; a bootstrap retry waits
+#                                 twice this (1)
+# Each wait also ends at its wall-clock cap (STOP_SECS, READY_SECS, BOOT_SECS
+# below), so a slow status call cannot stretch the install. The poll count and
+# the cap are two bounds; whichever ends first wins.
 set -u
 
 LABEL="com.droidyard.agent"
 APP_DIR="/Library/Application Support/DroidYard"
 BIN="$APP_DIR/droidyard"
 LINK="/usr/local/bin/droidyard"
+# Wall-clock caps, in seconds, for the waits in steps 3 and 4.
+STOP_SECS=15
+READY_SECS=30
+BOOT_SECS=10
 
 PREFIX="${DROIDYARD_INSTALL_ROOT:-}"
 TARGET="${3:-/}"
@@ -36,6 +64,18 @@ if [ "$TARGET" != "/" ]; then
     echo "DroidYard: installed onto $TARGET. launchd is left alone."
     exit 0
 fi
+
+# Reads a whole-number setting from the environment. Anything else gives the default.
+whole_or_default() {
+    case "$2" in
+        ''|*[!0-9]*) echo "$1" ;;
+        *) echo "$2" ;;
+    esac
+}
+WAIT_STOP=$(whole_or_default 15 "${DROIDYARD_PI_WAIT_STOP:-}")
+WAIT_READY=$(whole_or_default 30 "${DROIDYARD_PI_WAIT_READY:-}")
+TRIES=$(whole_or_default 5 "${DROIDYARD_PI_BOOTSTRAP_TRIES:-}")
+PAUSE=$(whole_or_default 1 "${DROIDYARD_PI_SLEEP:-}")
 
 if [ ! -f "$PREFIX$BIN" ]; then
     echo "DroidYard postinstall: binary missing at $PREFIX$BIN" >&2
@@ -130,39 +170,127 @@ chmod 644 "$tmp"
 if [ "$root" = 1 ]; then chown "$user" "$tmp"; fi
 mv -f "$tmp" "$plist"
 
-# 3. Load it. Bootout first, so an upgrade stops the old server before the new
-# one starts. RunAtLoad starts the server on bootstrap.
-launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$uid" "$plist" || echo "DroidYard: launchctl could not load $plist. Log in again, or run: launchctl bootstrap gui/$uid $plist" >&2
-launchctl enable "gui/$uid/$LABEL" 2>/dev/null || true
-
-# 4. Open the dashboard. RunAtLoad has started the server. This step only waits
-# for it, then runs `droidyard open` as the console user. `open` starts nothing
-# when a server already answers. Every command here may fail: the install still
-# succeeds, and the message says where the log is.
-if [ -z "$PREFIX" ]; then
-    run_as_user() {
-        if [ "$root" = 1 ]; then
-            launchctl asuser "$uid" sudo -H -u "$user" "$BIN" "$@"
-        else
-            "$BIN" "$@"
-        fi
-    }
-    ready=0
-    i=0
-    while [ "$i" -lt 20 ]; do
-        if run_as_user status --json >/dev/null 2>&1; then
-            ready=1
-            break
-        fi
-        sleep 1
-        i=$((i + 1))
-    done
-    if [ "$ready" = 1 ]; then
-        run_as_user open || echo "DroidYard: the server is running, but the dashboard did not open. Run: droidyard open" >&2
+# Runs `droidyard` as the console user, in their GUI session when run as root.
+# Test mode (PREFIX set) runs the fake binary directly.
+run_as_user() {
+    if [ "$root" = 1 ] && [ -z "$PREFIX" ]; then
+        launchctl asuser "$uid" sudo -H -u "$user" "$BIN" "$@"
     else
-        echo "DroidYard: the server did not answer within 20 seconds. Check the log: $log" >&2
+        "$PREFIX$BIN" "$@"
     fi
+}
+# Asks the server for its status once. A server answers when `status --json`
+# exits 0 with some output. The output stays in $status_out for served_version,
+# so one poll makes one status call.
+status_out=""
+ask_status() {
+    if status_out=$(run_as_user status --json 2>/dev/null) && [ -n "$status_out" ]; then
+        return 0
+    fi
+    status_out=""
+    return 1
+}
+# Prints the version in the last status answer, or nothing.
+served_version() {
+    printf '%s\n' "$status_out" | sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' | head -n 1
+}
+# True once at least $2 seconds have passed since $1 (a `date +%s` value).
+timed_out() {
+    [ $(( $(date +%s) - $1 )) -ge "$2" ]
+}
+
+# 3. Stop the older server, then load the agent. The new binary's `stop` asks an
+# older server to stop through its API. When no server runs, that fails, and the
+# failure is ignored.
+#
+# Launch at login switched off is kept by launchd as a disabled label. Look for it
+# before anything is stopped. A disabled agent is never bootstrapped or enabled,
+# so the user's choice survives the upgrade.
+disabled=0
+if launchctl print-disabled "gui/$uid" 2>/dev/null | grep -F "\"$LABEL\"" | grep -q -E 'disabled|true'; then
+    disabled=1
+fi
+run_as_user stop >/dev/null 2>&1 || true
+# bootout returns before launchd has finished with the old service. Wait until
+# the service is gone and nothing answers, for at most WAIT_STOP polls and
+# STOP_SECS seconds.
+launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
+t0=$(date +%s)
+i=0
+while :; do
+    if ! launchctl print "gui/$uid/$LABEL" >/dev/null 2>&1 && ! ask_status; then
+        break
+    fi
+    if [ "$i" -ge "$WAIT_STOP" ] || timed_out "$t0" "$STOP_SECS"; then
+        break
+    fi
+    sleep "$PAUSE"
+    i=$((i + 1))
+done
+if ask_status; then
+    echo "DroidYard: the old server is still running. Run: droidyard stop, then: launchctl bootstrap gui/$uid $plist" >&2
+    echo "DroidYard: If you saved a specific network address in Settings, run droidyard stop by hand with --addr." >&2
+    exit 0
+fi
+
+if [ "$disabled" = 1 ]; then
+    # No bootstrap and no enable. `open` starts a server for this session when none runs.
+    if run_as_user open; then
+        echo "DroidYard: Launch at login is off, so the server was started for this session only."
+    else
+        echo "DroidYard: Launch at login is off, and the server did not start. Run: droidyard open" >&2
+    fi
+    exit 0
+fi
+
+# Enable before bootstrap: launchd refuses to load a disabled label. Failure is ignored.
+launchctl enable "gui/$uid/$LABEL" 2>/dev/null || true
+# RunAtLoad starts the new server on bootstrap. Retry, because launchd can refuse
+# a bootstrap that comes too soon after bootout. Retries stop after BOOT_SECS.
+loaded=0
+n=0
+t0=$(date +%s)
+while [ "$n" -lt "$TRIES" ]; do
+    n=$((n + 1))
+    if launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null; then
+        loaded=1
+        break
+    fi
+    if [ "$n" -ge "$TRIES" ] || timed_out "$t0" "$BOOT_SECS"; then
+        break
+    fi
+    sleep $((PAUSE * 2))
+done
+if [ "$loaded" != 1 ]; then
+    echo "DroidYard: launchctl could not load $plist. Log in again, or run: launchctl bootstrap gui/$uid $plist" >&2
+    exit 0
+fi
+
+# 4. Open the dashboard. Accept only a server that runs the installed version, so
+# `open` never shows an old server. `open` starts nothing when a server answers.
+# Each poll makes one status call, and the wait ends after WAIT_READY polls or
+# READY_SECS seconds, whichever comes first.
+want=$(run_as_user version 2>/dev/null | head -n 1)
+ready=0
+i=0
+t0=$(date +%s)
+while :; do
+    if [ -n "$want" ] && ask_status && [ "$(served_version)" = "$want" ]; then
+        ready=1
+        break
+    fi
+    if [ "$i" -ge "$WAIT_READY" ] || timed_out "$t0" "$READY_SECS"; then
+        break
+    fi
+    sleep "$PAUSE"
+    i=$((i + 1))
+done
+if [ "$ready" = 1 ]; then
+    run_as_user open || echo "DroidYard: the server is running, but the dashboard did not open. Run: droidyard open" >&2
+elif ask_status; then
+    echo "DroidYard: an older server ($(served_version)) is still running; the new one did not start. Check the log: $log" >&2
+else
+    echo "DroidYard: the server did not answer in time. Check the log: $log" >&2
 fi
 
 exit 0

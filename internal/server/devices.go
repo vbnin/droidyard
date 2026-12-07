@@ -826,16 +826,28 @@ func (m *Manager) handleDeviceWipe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 
+// forgetEnrollmentOnWipe ends the enrollment record of a device that is wiped:
+// its cached status and overlay, then the profile name. The order matters. An
+// enrollment that finishes meanwhile checks its overlay before it writes the name
+// (setEnrollProfile), so the overlay must be gone before the name is cleared.
+// It also sets WipeNext, which wipeDevice needs.
+func (m *Manager) forgetEnrollmentOnWipe(id string) (Device, error) {
+	m.clearStatus(id)
+	return m.update(id, func(d *Device) {
+		d.WipeNext = true
+		d.EnrollProfile = ""
+	})
+}
+
 // wipeDevice sets WipeNext, so the next start erases the device's data, then
 // starts the device in the window mode asked for. A running or starting device
 // is restarted, as restartDevice does, in that mode too: the window mode of the
 // previous run is not kept. WipeNext stays set when that start fails.
 func (m *Manager) wipeDevice(id string, window bool) (Device, error) {
-	marked, err := m.update(id, func(d *Device) { d.WipeNext = true })
+	marked, err := m.forgetEnrollmentOnWipe(id)
 	if err != nil {
 		return Device{}, err
 	}
-	m.clearStatus(id)
 	switch marked.State {
 	case DeviceRunning, DeviceStarting:
 		return m.restartDevice(id, window)

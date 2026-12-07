@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"droidyard/internal/adbctl"
@@ -26,6 +28,14 @@ const (
 	managementManaged = "managed"
 	managementNone    = "none"
 	managementUnknown = "unknown"
+	// managementEnrolling is shown while an enrollment runs (enrollment overlay below).
+	managementEnrolling = "enrolling"
+)
+
+// Details shown with the enrollment overlay.
+const (
+	detailEnrolling = "Enrollment is running"
+	detailFailed    = "Enrollment did not finish"
 )
 
 // statusTimeout bounds each adb call of a probe.
@@ -41,6 +51,17 @@ type deviceStatus struct {
 	ManagementDetail string    `json:"managementDetail,omitempty"`
 	CheckedAt        time.Time `json:"checkedAt"`
 	Stale            bool      `json:"stale,omitempty"`
+	// overlay is the enrollment state of the device. It is not a probe value, so
+	// it is never saved or sent. shownStatus applies it to what the list shows.
+	overlay enrollOverlay
+	// probedAt is the statusSeq read when the probe started. It is never saved or sent.
+	probedAt uint64
+}
+
+// probeRef names a probe that statusTick keeps: its device and its probedAt.
+type probeRef struct {
+	id    string
+	stamp uint64
 }
 
 // parseInternet reads the output of `dumpsys connectivity`. A line with a
@@ -86,7 +107,9 @@ func (m *Manager) probeDeviceStatus(ctx context.Context, d Device) deviceStatus 
 		r = m.adbRunner(d)
 	}
 	c := adbctl.New(r, "emulator-"+strconv.Itoa(d.Port))
-	s := deviceStatus{Internet: internetUnknown, Management: managementUnknown, CheckedAt: m.now()}
+	// The stamp is read before the first adb call: an enrollment that ends after
+	// this point is newer than the probe.
+	s := deviceStatus{Internet: internetUnknown, Management: managementUnknown, CheckedAt: m.now(), probedAt: m.probeStamp()}
 
 	if res, err := c.Exec(ctx, "dumpsys connectivity", statusTimeout); err == nil && res.ExitCode == 0 {
 		s.Internet = parseInternet(res.Output)
@@ -100,14 +123,59 @@ func (m *Manager) probeDeviceStatus(ctx context.Context, d Device) deviceStatus 
 	return s
 }
 
-// setStatus caches the status of a device by id.
+// setStatus caches the probe of a device by id. The enrollment overlay of the
+// entry is kept: a probe never changes it. statusTick stores through storeProbe.
 func (m *Manager) setStatus(id string, s deviceStatus) {
 	m.statusMu.Lock()
 	defer m.statusMu.Unlock()
+	m.setStatusLocked(id, s)
+}
+
+// setStatusLocked is setStatus for a caller that holds statusMu.
+func (m *Manager) setStatusLocked(id string, s deviceStatus) {
 	if m.statuses == nil {
 		m.statuses = make(map[string]deviceStatus)
 	}
+	s.overlay = m.statuses[id].overlay
 	m.statuses[id] = s
+}
+
+// storeProbe caches a probe of statusTick, as setStatus does, unless an enrollment
+// of the device started or ended after the probe started. Such a probe is older
+// than that enrollment, so the cached entry stays. It returns whether it stored s.
+func (m *Manager) storeProbe(id string, s deviceStatus) bool {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	if m.enrollMark[id] > s.probedAt {
+		return false
+	}
+	m.setStatusLocked(id, s)
+	return true
+}
+
+// probeStamp returns the current statusSeq. A probe reads it before it starts.
+func (m *Manager) probeStamp() uint64 {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	return m.statusSeq
+}
+
+// probeOutdated reports whether an enrollment of device id started or ended after
+// the probe with the given stamp started. It takes statusMu, so the caller may hold mu.
+func (m *Manager) probeOutdated(id string, stamp uint64) bool {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	return m.enrollMark[id] > stamp
+}
+
+// markEnrollLocked records an enrollment start or end of device id as the newest
+// event. The caller holds statusMu.
+func (m *Manager) markEnrollLocked(id string) {
+	m.statusSeq++
+	if m.enrollMark == nil {
+		m.enrollMark = make(map[string]uint64)
+	}
+	m.enrollMark[id] = m.statusSeq
 }
 
 // getStatus returns the cached status of a device, and false when there is none.
@@ -118,20 +186,46 @@ func (m *Manager) getStatus(id string) (deviceStatus, bool) {
 	return s, ok
 }
 
-// clearStatus drops the cached status of a device. It is for a device that is
-// wiped or deleted, where the old values would mislead.
+// clearStatus drops the cached status of a device, and its enrollment overlay
+// with it. It is for a device that is wiped or deleted, where the old values
+// would mislead.
 func (m *Manager) clearStatus(id string) {
 	m.statusMu.Lock()
-	defer m.statusMu.Unlock()
+	overlay := m.statuses[id].overlay.state != ""
 	delete(m.statuses, id)
+	m.statusMu.Unlock()
+	if overlay {
+		m.hub.Publish("state", struct{}{})
+	}
 }
 
 // markStatusStale keeps the cached status of a device and marks it stale, for a
-// device that has stopped or started. It returns true when an entry was marked
-// now, and false when there is no entry or it was stale already.
+// device that has stopped or started. Its enrollment overlay is dropped too: a
+// stop or a start ends the enrollment shown. It returns true when an entry was
+// marked now, and false when there is no entry or it was stale already.
 func (m *Manager) markStatusStale(id string) bool {
 	m.statusMu.Lock()
+	dropped := m.dropOverlayLocked(id)
+	marked := m.staleProbeLocked(id)
+	m.statusMu.Unlock()
+	if dropped {
+		m.hub.Publish("state", struct{}{})
+	}
+	return marked
+}
+
+// staleProbe marks the cached probe of a device stale, as markStatusStale does,
+// but leaves the enrollment overlay alone. statusTick uses it: its device list
+// can be older than a start that happens during the tick, and that start's
+// enrollment must not be dropped.
+func (m *Manager) staleProbe(id string) bool {
+	m.statusMu.Lock()
 	defer m.statusMu.Unlock()
+	return m.staleProbeLocked(id)
+}
+
+// staleProbeLocked is staleProbe for a caller that holds statusMu.
+func (m *Manager) staleProbeLocked(id string) bool {
 	s, ok := m.statuses[id]
 	if !ok || s.Stale {
 		return false
@@ -220,13 +314,22 @@ func (m *Manager) statusTick(ctx context.Context) {
 	}
 
 	changed := false
+	var unmanaged []probeRef
 	for i, d := range due {
 		prev, had := m.getStatus(d.ID)
+		if !m.storeProbe(d.ID, fresh[i]) {
+			// An enrollment of the device started or ended while this probe ran.
+			// The probe is older than it, so it is dropped, and the next tick probes again.
+			continue
+		}
 		if !had || !sameStatus(prev, fresh[i]) {
 			changed = true
 		}
-		m.setStatus(d.ID, fresh[i])
+		if fresh[i].Management == managementNone {
+			unmanaged = append(unmanaged, probeRef{id: d.ID, stamp: fresh[i].probedAt})
+		}
 	}
+	m.clearUnmanagedEnrollProfiles(unmanaged)
 
 	m.statusMu.Lock()
 	var deleted, notRunning []string
@@ -244,7 +347,7 @@ func (m *Manager) statusTick(ctx context.Context) {
 		changed = true
 	}
 	for _, id := range notRunning {
-		if m.markStatusStale(id) {
+		if m.staleProbe(id) {
 			changed = true
 		}
 	}
@@ -254,6 +357,64 @@ func (m *Manager) statusTick(ctx context.Context) {
 	}
 }
 
+// clearUnmanagedEnrollProfiles clears EnrollProfile of each device in probes whose
+// fresh probe reported no management: the user unenrolled or reset the device in
+// Android. A device is kept while an enrollment of it is queued or running, or
+// while its status has an enrollment overlay (enrolling or failed). The probe says
+// nothing about an enrollment that has not finished. A probe that an enrollment
+// started or ended after it began is skipped too: its answer is older than the
+// enrollment. The check and the change run under mu, so an enrollment that starts
+// meanwhile cannot slip in between.
+func (m *Manager) clearUnmanagedEnrollProfiles(probes []probeRef) {
+	if len(probes) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := append([]Device(nil), m.devices...)
+	changed := false
+	for _, p := range probes {
+		i := indexOf(m.devices, p.id)
+		if i < 0 || m.devices[i].EnrollProfile == "" {
+			continue
+		}
+		if m.probeOutdated(p.id, p.stamp) || m.enrollQueuedLocked(p.id) || m.hasEnrollOverlay(p.id) {
+			continue
+		}
+		m.devices[i].EnrollProfile = ""
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	if err := m.saveLocked(); err != nil {
+		m.devices = prev
+		log.Printf("clear enrollment profile names: %v", err)
+		return
+	}
+	m.hub.Publish("state", struct{}{})
+}
+
+// enrollQueuedLocked reports whether an enrollment of device id is queued or
+// running. The caller holds mu.
+func (m *Manager) enrollQueuedLocked(id string) bool {
+	key := enrollTaskKey(id)
+	for _, r := range m.queue.active {
+		if r.key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// hasEnrollOverlay reports whether the status of device id shows an enrollment
+// overlay, enrolling or failed. It takes statusMu, so the caller may hold mu.
+func (m *Manager) hasEnrollOverlay(id string) bool {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	return m.statuses[id].overlay.state != ""
+}
+
 // sameStatus reports whether two probes show the same answer and have the same
 // stale flag. CheckedAt is not compared, so a re-probe with the same answer is
 // not a change. A stale entry that is re-probed is a change, because the flag
@@ -261,4 +422,116 @@ func (m *Manager) statusTick(ctx context.Context) {
 func sameStatus(a, b deviceStatus) bool {
 	return a.Internet == b.Internet && a.Management == b.Management &&
 		a.ManagementDetail == b.ManagementDetail && a.Stale == b.Stale
+}
+
+// Enrollment overlay. While an enrollment runs, the list shows the device as
+// enrolling. After one that did not finish, it shows Management none with the
+// failed detail, whatever the probe says. The probe stays cached underneath and
+// is never changed. A stop or start, a wipe or a delete ends the overlay.
+
+// Values of enrollOverlay.state.
+const (
+	overlayEnrolling = "enrolling"
+	overlayFailed    = "failed"
+)
+
+// enrollOverlay is the enrollment state of one device. seq numbers the run that
+// set it, so the end of an older run cannot change the state of a newer one.
+type enrollOverlay struct {
+	state string // overlayEnrolling, overlayFailed, or "" for none
+	seq   uint64
+}
+
+// enrollRunSeq numbers the enrollment runs. It starts at 1, so 0 matches no run.
+var enrollRunSeq atomic.Uint64
+
+// beginEnrollOverlay marks device id as enrolling and returns the number of the
+// run. The end of that run must give the number back to endEnrollOverlay.
+func (m *Manager) beginEnrollOverlay(id string) uint64 {
+	seq := enrollRunSeq.Add(1)
+	m.statusMu.Lock()
+	if m.statuses == nil {
+		m.statuses = make(map[string]deviceStatus)
+	}
+	m.markEnrollLocked(id)
+	s := m.statuses[id]
+	s.overlay = enrollOverlay{state: overlayEnrolling, seq: seq}
+	m.statuses[id] = s
+	m.statusMu.Unlock()
+	m.hub.Publish("state", struct{}{})
+	return seq
+}
+
+// endEnrollOverlay ends run seq of device id. A run that succeeded drops the
+// overlay, and a cached probe is marked stale, so the next tick probes again. A
+// run that failed or was cancelled sets the failed overlay. When the overlay is
+// no longer seq's (a stop, wipe or delete has dropped it, or a newer run has
+// replaced it), nothing changes.
+func (m *Manager) endEnrollOverlay(id string, seq uint64, err error) {
+	m.statusMu.Lock()
+	s, ok := m.statuses[id]
+	if !ok || s.overlay.seq != seq {
+		m.statusMu.Unlock()
+		return
+	}
+	m.markEnrollLocked(id)
+	if err != nil {
+		s.overlay = enrollOverlay{state: overlayFailed, seq: seq}
+		m.statuses[id] = s
+	} else {
+		s.overlay = enrollOverlay{}
+		if s.CheckedAt.IsZero() {
+			delete(m.statuses, id) // no probe behind it: nothing left to show
+		} else {
+			s.Stale = true
+			m.statuses[id] = s
+		}
+	}
+	m.statusMu.Unlock()
+	m.hub.Publish("state", struct{}{})
+}
+
+// ownsEnrollOverlay reports whether the overlay of device id is still the one run
+// seq set. A stop, wipe or delete that dropped it, or a newer run that replaced
+// it, makes this false. It takes statusMu, so the caller may hold mu.
+func (m *Manager) ownsEnrollOverlay(id string, seq uint64) bool {
+	m.statusMu.Lock()
+	defer m.statusMu.Unlock()
+	s, ok := m.statuses[id]
+	return ok && seq != 0 && s.overlay.seq == seq && s.overlay.state != ""
+}
+
+// dropOverlayLocked removes the enrollment overlay of device id. An entry with no
+// probe behind it is removed too. The caller holds statusMu. It returns true when
+// there was an overlay.
+func (m *Manager) dropOverlayLocked(id string) bool {
+	s, ok := m.statuses[id]
+	if !ok || s.overlay.state == "" {
+		return false
+	}
+	if s.CheckedAt.IsZero() {
+		delete(m.statuses, id)
+	} else {
+		s.overlay = enrollOverlay{}
+		m.statuses[id] = s
+	}
+	return true
+}
+
+// shownStatus returns the status that GET /api/devices shows for device id: the
+// cached probe, with the enrollment overlay applied to its management fields.
+// The cached entry itself is not changed. The false result means no status is
+// shown.
+func (m *Manager) shownStatus(id string) (deviceStatus, bool) {
+	s, ok := m.getStatus(id)
+	if !ok {
+		return s, false
+	}
+	switch s.overlay.state {
+	case overlayEnrolling:
+		s.Management, s.ManagementDetail = managementEnrolling, detailEnrolling
+	case overlayFailed:
+		s.Management, s.ManagementDetail = managementNone, detailFailed
+	}
+	return s, true
 }

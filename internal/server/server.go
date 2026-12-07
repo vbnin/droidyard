@@ -168,6 +168,12 @@ type Manager struct {
 	// id (devstatus.go). statusMu guards it. It is never saved.
 	statusMu sync.Mutex
 	statuses map[string]deviceStatus
+	// statusSeq numbers the enrollment starts and ends of all devices. enrollMark
+	// holds, by device id, the statusSeq of the last one. A probe keeps the statusSeq
+	// it started with, so a probe that an enrollment outran is recognised (devstatus.go).
+	// Both are guarded by statusMu.
+	statusSeq  uint64
+	enrollMark map[string]uint64
 	// statusEvery is the tick period of the status loop. statusMaxAge is how old
 	// a cached status may be before the loop probes the device again. Tests
 	// shorten both.
@@ -332,6 +338,7 @@ func New(opts Options) (*Manager, error) {
 		adoptPoll:   defaultAdoptPoll,
 		runs:        make(map[string]runHandle),
 		statuses:    make(map[string]deviceStatus),
+		enrollMark:  make(map[string]uint64),
 		stopCh:      make(chan struct{}),
 		relayPort:   relayPort,
 		reexec:      reexecSelf,

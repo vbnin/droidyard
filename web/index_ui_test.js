@@ -15,7 +15,7 @@ const END = '// --- pure helpers end ---';
 const from = html.indexOf(BEGIN);
 const to = html.indexOf(END);
 assert.ok(from >= 0 && to > from, 'pure helper markers are missing');
-const H = new Function(html.slice(from, to) + '\nreturn { fmtRemaining, fmtAgo, fmtDateTime, stopTimes, timeMs, imageVariantPill, defaultImageId, validateDeviceName, validateWholeNumber, validateCount, validateNameTemplate, isTemplateDevice, cloneSourceChoices, cloneSourceLabel, batchBody, validateListen, listenNeedsRestart, escapeHtml, imageLabel, imageVariant, parseImageId, stateBadgeText, stateClass, deviceActions, windowMenuAction, runBody, formatSizeMB, formatRamDisk, formatRamGB, formatDateTime, errorTextFor, toolVersionText, isAtBottom, tailLines, sortDevices, filterDevices, validateDeviceTags, validateDeviceNotes, tagsInUse, tagListAdd, tagSuggestions, safeLinkUrl, inlineMarkdown, renderMarkdown, helpSlug, uniqueHelpId, stripRepoOnlySections, helpSearchPattern, highlightParts, formatBytes, formatRate, performanceColour, performanceStatus, uptimeText, percentOf, parseExcluded, validateClock, formatClock, schedulerStatusText, schedulerActiveText, WIZARD_STEPS, WIZARD_DEVICE_DEFAULTS, wizardClampStep, wizardNextStep, wizardPrevStep, suggestDeviceName, validateWizardDevice, wizardCompletionBody, shouldAutoOpenWizard, wizardHostStatus, wizardToolStatus, wizardToolsReady, wizardStorageStatus, wizardDownloadChoices, nextFocusIndex, makeSeq, configFormChanged, wizardFormOverlay, shouldPoll, restartAnswered, authStatusText, securityWarnings, tlsInfoText, validateTlsFields, tlsSettingsChanged, loginErrorText, loginLockedText, isPlainHost, restartRedirectUrl, TERM_HISTORY_MAX, TERM_SCRIPT_MAX, TERM_PREVIEW_BYTES, TERM_OUT_MAX, TERM_TIMEOUT_MAX, termHistoryPush, termHistoryMove, termScriptError, termPreview, termTimeoutError, termResultLine, termResultNotes, termOutputAppend, termBlock, safeFileName, defaultPushPath, screenshotFileName, openUrlError, wipeNameMatches, splitArgs, joinArgs, osVersionWarning, ownersText, snapshotNameError, serialError, configPatchFromForm, phoneError, smsError, batteryError, geoError, enrollLinkError, ownerStatusText, byodImageWarning, BYOD_PLAY_NOTE, collapsedStateKey, readCollapsedState, writeCollapsedState, sdkPathError, sdkFieldText, sdkRestartText, folderPathError, avdPathError, avdFieldText, avdErrorText, avdRestartText, avdPendingNotice, storageNoteText, wizardRestartNeeded, wizardStorageNoteText, launchAgentStatusText, launchAgentErrorText, activityKindLabel, activityDurationText, activityTimeText, activityStatusClass, cancelButtonLabel, withTimeout, internetCell, managementCell, channelLine, validateAgentLease, validateAgentTemplates, validateAgentTokenName, agentWarningText, agentConnectSnippets, agentTokenDetail, agentTemplateChoices, agentTemplatesSummary, enrollProfileFormError, enrollTaskView, autoEnrollPart, autoEnrollAllowed };')();
+const H = new Function(html.slice(from, to) + '\nreturn { fmtRemaining, fmtAgo, fmtDateTime, stopTimes, timeMs, imageVariantPill, defaultImageId, validateDeviceName, validateWholeNumber, validateCount, validateNameTemplate, isTemplateDevice, cloneSourceChoices, cloneSourceLabel, batchBody, validateListen, listenNeedsRestart, escapeHtml, imageLabel, imageVariant, parseImageId, stateBadgeText, stateClass, deviceActions, windowMenuAction, runBody, formatSizeMB, formatRamDisk, formatRamGB, formatDateTime, errorTextFor, toolVersionText, isAtBottom, tailLines, sortDevices, filterDevices, validateDeviceTags, validateDeviceNotes, tagsInUse, tagListAdd, tagSuggestions, safeLinkUrl, inlineMarkdown, renderMarkdown, helpSlug, uniqueHelpId, stripRepoOnlySections, helpSearchPattern, highlightParts, formatBytes, formatRate, performanceColour, performanceStatus, uptimeText, percentOf, parseExcluded, validateClock, formatClock, schedulerStatusText, schedulerActiveText, WIZARD_STEPS, WIZARD_DEVICE_DEFAULTS, wizardClampStep, wizardNextStep, wizardPrevStep, suggestDeviceName, validateWizardDevice, wizardCompletionBody, shouldAutoOpenWizard, wizardHostStatus, wizardToolStatus, wizardToolsReady, wizardStorageStatus, wizardDownloadChoices, nextFocusIndex, makeSeq, configFormChanged, wizardFormOverlay, shouldPoll, restartAnswered, authStatusText, securityWarnings, tlsInfoText, validateTlsFields, tlsSettingsChanged, loginErrorText, loginLockedText, isPlainHost, restartRedirectUrl, TERM_HISTORY_MAX, TERM_SCRIPT_MAX, TERM_PREVIEW_BYTES, TERM_OUT_MAX, TERM_TIMEOUT_MAX, termHistoryPush, termHistoryMove, termScriptError, termPreview, termTimeoutError, termResultLine, termResultNotes, termOutputAppend, termBlock, safeFileName, defaultPushPath, screenshotFileName, openUrlError, wipeNameMatches, splitArgs, joinArgs, osVersionWarning, ownersText, snapshotNameError, serialError, configPatchFromForm, phoneError, smsError, batteryError, geoError, enrollLinkError, ownerStatusText, byodImageWarning, BYOD_PLAY_NOTE, collapsedStateKey, readCollapsedState, writeCollapsedState, sdkPathError, sdkFieldText, sdkRestartText, folderPathError, avdPathError, avdFieldText, avdErrorText, avdRestartText, avdPendingNotice, storageNoteText, wizardRestartNeeded, wizardFinishDisabled, wizardStorageNoteText, wizardRestartWarningText, wizardNextDecision, wizardRestartSignature, wizardEnvWarningText, launchAgentStatusText, launchAgentErrorText, activityKindLabel, activityDurationText, activityTimeText, activityStatusClass, cancelButtonLabel, withTimeout, internetCell, managementCell, channelLine, validateAgentLease, validateAgentTemplates, validateAgentTokenName, agentWarningText, agentConnectSnippets, agentTokenDetail, agentTemplateChoices, agentTemplatesSummary, enrollProfileFormError, enrollTaskView, autoEnrollPart, autoEnrollAllowed };')();
 
 const img = 'system-images;android-35;google_apis;arm64-v8a';
 
@@ -263,7 +263,7 @@ test('sortDevices sorts by column, nulls last, ties by name', () => {
   assert.equal(devices[0].name, 'beta', 'sort must not reorder the input');
 });
 
-test('sortDevices sorts Internet and Management: yes or managed first, unknown last, ties by name', () => {
+test('sortDevices sorts Internet and MDM: yes or managed first, unknown last, ties by name', () => {
   const mk = (name, state, status) => ({ name, state, port: 5570, image: img, profile: 'pixel_6', ramMB: 1024, status });
   const devices = [
     mk('b-yes', 'running', { internet: 'yes', management: 'none' }),
@@ -289,11 +289,40 @@ test('internetCell and managementCell show the probe, and a dash when there is n
   assert.deepEqual(H.internetCell(running({ internet: 'no' })), { text: 'No', tone: 'bad' });
   assert.deepEqual(H.internetCell(running({ internet: 'unknown' })), { text: '-', tone: '' });
   assert.deepEqual(H.internetCell(running(undefined)), { text: '-', tone: '' });
-  assert.deepEqual(H.managementCell(running({ management: 'managed', managementDetail: 'Device owner: example' })), { text: 'Managed', tone: 'ok', title: 'Device owner: example' });
-  assert.deepEqual(H.managementCell(running({ management: 'managed' })), { text: 'Managed', tone: 'ok', title: '' });
-  assert.deepEqual(H.managementCell(running({ management: 'none' })), { text: 'Not managed', tone: 'bad', title: '' });
+  assert.deepEqual(H.managementCell(running({ management: 'managed', managementDetail: 'Device owner: example' })), { text: 'Enrolled', tone: 'ok', title: 'Device owner: example' });
+  assert.deepEqual(H.managementCell(running({ management: 'managed' })), { text: 'Enrolled', tone: 'ok', title: '' });
+  assert.deepEqual(H.managementCell(running({ management: 'none' })), { text: 'Not enrolled', tone: 'bad', title: '' });
   assert.deepEqual(H.managementCell(running({ management: 'odd' })), { text: '-', tone: '', title: '' });
   assert.deepEqual(H.managementCell(running(undefined)), { text: '-', tone: '', title: '' });
+});
+
+test('managementCell adds the enrollment profile name under Enrolled, on a fresh probe only', () => {
+  const running = (status, extra = {}) => ({ name: 'x', state: 'running', ...extra, status });
+  const stopped = (status, extra = {}) => ({ name: 'x', state: 'stopped', ...extra, status });
+  // With a profile name: the name is the second line and its full text is the sub title.
+  assert.deepEqual(H.managementCell(running({ management: 'managed' }, { enrollProfile: 'Production' })),
+    { text: 'Enrolled', tone: 'ok', title: '', sub: { text: 'Production', title: 'Production' } });
+  assert.deepEqual(H.managementCell(running({ management: 'managed', managementDetail: 'Device owner: example' }, { enrollProfile: 'Sandbox' })),
+    { text: 'Enrolled', tone: 'ok', title: 'Device owner: example', sub: { text: 'Sandbox', title: 'Sandbox' } });
+  // Without a name (enrolled outside DroidYard, or an empty name): no sub line, the cell is unchanged.
+  assert.deepEqual(H.managementCell(running({ management: 'managed' }, { enrollProfile: '' })), { text: 'Enrolled', tone: 'ok', title: '' });
+  assert.deepEqual(H.managementCell(running({ management: 'managed' })), { text: 'Enrolled', tone: 'ok', title: '' });
+  // A stopped device or a stale probe keeps one line, even with a name.
+  assert.equal('sub' in H.managementCell(stopped({ management: 'managed', stale: true }, { enrollProfile: 'Production' })), false);
+  assert.equal('sub' in H.managementCell(running({ management: 'managed', stale: true }, { enrollProfile: 'Production' })), false);
+  // Only Enrolled carries a name: not Not enrolled, not Enrolling, not a dash.
+  assert.equal('sub' in H.managementCell(running({ management: 'none' }, { enrollProfile: 'Production' })), false);
+  assert.equal('sub' in H.managementCell(running({ management: 'enrolling' }, { enrollProfile: 'Production' })), false);
+  assert.equal('sub' in H.managementCell(running({ management: 'odd' }, { enrollProfile: 'Production' })), false);
+});
+
+test('channelLine carries the profile name as sub, and leaves it out when there is none', () => {
+  const running = (status, extra = {}) => ({ name: 'x', state: 'running', ...extra, status });
+  assert.deepEqual(H.channelLine(H.managementCell(running({ management: 'managed' }, { enrollProfile: 'Production' }))),
+    { wrapper: 'access-line', title: null, dot: 'ssh-dot green', label: 'Enrolled', labelClass: 'ssh-status-label ok',
+      sub: { text: 'Production', title: 'Production' } });
+  assert.equal('sub' in H.channelLine(H.managementCell(running({ management: 'managed' }))), false);
+  assert.equal('sub' in H.channelLine(H.internetCell(running({ internet: 'yes' }))), false);
 });
 
 test('a stopped device with no probe shows a dash, not a stale value', () => {
@@ -324,9 +353,9 @@ test('a stale Management value keeps the probe detail first, then the last-known
   const note = '(last known, device is not running)';
   const stopped = status => ({ name: 'x', state: 'stopped', status });
   assert.deepEqual(H.managementCell(stopped({ management: 'managed', managementDetail: 'Device owner: example', stale: true })),
-    { text: 'Managed', tone: 'ok', title: 'Device owner: example ' + note, stale: true });
-  assert.deepEqual(H.managementCell(stopped({ management: 'managed', stale: true })), { text: 'Managed', tone: 'ok', title: note, stale: true });
-  assert.deepEqual(H.managementCell(stopped({ management: 'none', stale: true })), { text: 'Not managed', tone: 'bad', title: note, stale: true });
+    { text: 'Enrolled', tone: 'ok', title: 'Device owner: example ' + note, stale: true });
+  assert.deepEqual(H.managementCell(stopped({ management: 'managed', stale: true })), { text: 'Enrolled', tone: 'ok', title: note, stale: true });
+  assert.deepEqual(H.managementCell(stopped({ management: 'none', stale: true })), { text: 'Not enrolled', tone: 'bad', title: note, stale: true });
   assert.deepEqual(H.managementCell(stopped({ management: 'odd', stale: true })), { text: '-', tone: '', title: note, stale: true });
 });
 
@@ -346,13 +375,56 @@ test('channelLine draws a live cell as a dot and label, and a stale one with the
     { wrapper: 'access-line last-known', title: note, dot: 'ssh-dot green', label: 'Yes', labelClass: 'ssh-status-label ok' });
   assert.deepEqual(H.channelLine(H.internetCell(stopped({ internet: 'unknown', stale: true }))),
     { wrapper: 'access-line last-known', title: note, dot: 'ssh-dot grey', label: '-', labelClass: 'ssh-status-label muted' });
-  // Management: the detail text comes first in a stale title.
+  // MDM: the detail text comes first in a stale title.
   assert.deepEqual(H.channelLine(H.managementCell(running({ management: 'managed', managementDetail: 'Device owner: example' }))),
-    { wrapper: 'access-line', title: 'Device owner: example', dot: 'ssh-dot green', label: 'Managed', labelClass: 'ssh-status-label ok' });
+    { wrapper: 'access-line', title: 'Device owner: example', dot: 'ssh-dot green', label: 'Enrolled', labelClass: 'ssh-status-label ok' });
   assert.deepEqual(H.channelLine(H.managementCell(stopped({ management: 'managed', managementDetail: 'Device owner: example', stale: true }))),
-    { wrapper: 'access-line last-known', title: 'Device owner: example ' + note, dot: 'ssh-dot green', label: 'Managed', labelClass: 'ssh-status-label ok' });
+    { wrapper: 'access-line last-known', title: 'Device owner: example ' + note, dot: 'ssh-dot green', label: 'Enrolled', labelClass: 'ssh-status-label ok' });
   assert.deepEqual(H.channelLine(H.managementCell(stopped({ management: 'none', stale: true }))),
-    { wrapper: 'access-line last-known', title: note, dot: 'ssh-dot red', label: 'Not managed', labelClass: 'ssh-status-label bad' });
+    { wrapper: 'access-line last-known', title: note, dot: 'ssh-dot red', label: 'Not enrolled', labelClass: 'ssh-status-label bad' });
+});
+
+test('managementCell shows an enrollment in progress as amber Enrolling, and never marks it stale', () => {
+  const running = status => ({ name: 'x', state: 'running', status });
+  const stopped = status => ({ name: 'x', state: 'stopped', status });
+  assert.deepEqual(H.managementCell(running({ management: 'enrolling', managementDetail: 'Enrollment is running' })),
+    { text: 'Enrolling', tone: 'warn', title: 'Enrollment is running' });
+  assert.deepEqual(H.managementCell(running({ management: 'enrolling' })), { text: 'Enrolling', tone: 'warn', title: '' });
+  // A stale flag, or a stopped device, does not turn a live enrollment into a last known value.
+  assert.equal('stale' in H.managementCell(running({ management: 'enrolling', stale: true })), false);
+  assert.deepEqual(H.managementCell(stopped({ management: 'enrolling', managementDetail: 'Enrollment is running', stale: true })),
+    { text: 'Enrolling', tone: 'warn', title: 'Enrollment is running' });
+});
+
+test('managementCell keeps Not enrolled in red and shows a failed enrollment detail as the title', () => {
+  const note = '(last known, device is not running)';
+  const running = status => ({ name: 'x', state: 'running', status });
+  const stopped = status => ({ name: 'x', state: 'stopped', status });
+  assert.deepEqual(H.managementCell(running({ management: 'none', managementDetail: 'Enrollment did not finish' })),
+    { text: 'Not enrolled', tone: 'bad', title: 'Enrollment did not finish' });
+  assert.deepEqual(H.managementCell(stopped({ management: 'none', managementDetail: 'Enrollment did not finish', stale: true })),
+    { text: 'Not enrolled', tone: 'bad', title: 'Enrollment did not finish ' + note, stale: true });
+});
+
+test('channelLine draws Enrolling as an amber dot and label, and a failed enrollment as red with its detail', () => {
+  const running = status => ({ name: 'x', state: 'running', status });
+  assert.deepEqual(H.channelLine(H.managementCell(running({ management: 'enrolling', managementDetail: 'Enrollment is running' }))),
+    { wrapper: 'access-line', title: 'Enrollment is running', dot: 'ssh-dot amber', label: 'Enrolling', labelClass: 'ssh-status-label warn' });
+  assert.deepEqual(H.channelLine(H.managementCell(running({ management: 'none', managementDetail: 'Enrollment did not finish' }))),
+    { wrapper: 'access-line', title: 'Enrollment did not finish', dot: 'ssh-dot red', label: 'Not enrolled', labelClass: 'ssh-status-label bad' });
+});
+
+test('sortDevices ranks enrolling first in MDM, then enrolled, then not enrolled, and unknown last', () => {
+  const mk = (name, status) => ({ name, state: 'running', port: 5570, image: img, profile: 'pixel_6', ramMB: 1024, status });
+  const devices = [
+    mk('c-none', { internet: 'yes', management: 'none' }),
+    mk('a-managed', { internet: 'yes', management: 'managed' }),
+    mk('d-unknown', { internet: 'yes', management: 'odd' }),
+    mk('b-enrolling', { internet: 'yes', management: 'enrolling' }),
+  ];
+  const names = dir => H.sortDevices(devices, 'management', dir).map(d => d.name);
+  assert.deepEqual(names('asc'), ['b-enrolling', 'a-managed', 'c-none', 'd-unknown']);
+  assert.deepEqual(names('desc'), ['d-unknown', 'c-none', 'a-managed', 'b-enrolling']);
 });
 
 test('filterDevices matches name and state, and can keep running devices only', () => {
@@ -1327,8 +1399,8 @@ test('ownerStatusText uses ownerSummary and falls back to the owner lines', () =
   assert.equal(H.ownerStatusText({ ownerSummary: '', owners: [] }), 'Owner state unknown');
   assert.equal(H.ownerStatusText({ ownerSummary: '  ' }), 'Owner state unknown');
   // Without ownerSummary, the old owner lines decide.
-  assert.equal(H.ownerStatusText({ owners: [] }), 'Not managed');
-  assert.equal(H.ownerStatusText({ owners: ['no owners'] }), 'Not managed');
+  assert.equal(H.ownerStatusText({ owners: [] }), 'Not enrolled');
+  assert.equal(H.ownerStatusText({ owners: ['no owners'] }), 'Not enrolled');
   assert.match(H.ownerStatusText({ owners: ['1 owner:', 'User  0: admin=x,DeviceOwner,Affiliated'] }), /owner lines are below/);
   assert.equal(H.ownerStatusText({}), 'Owner state unknown');
   assert.equal(H.ownerStatusText(undefined), 'Owner state unknown');
@@ -1505,6 +1577,60 @@ test('wizardStorageNoteText says the server is restarting while it restarts, and
   assert.equal(H.wizardStorageNoteText(null, false, false), '');
 });
 
+test('wizardNextDecision: a pending restart warns once, then the next Next continues', () => {
+  assert.equal(H.wizardNextDecision(true, false), 'save-and-warn');
+  assert.equal(H.wizardNextDecision(true, true), 'continue');
+  assert.equal(H.wizardNextDecision(false, false), 'continue');
+  assert.equal(H.wizardNextDecision(false, true), 'continue');
+});
+
+test('wizardRestartSignature changes with either field and with the saved or in-use folders', () => {
+  const base = H.wizardRestartSignature(inUse, '/Opt/sdk', '/Users/me/.android/avd');
+  assert.equal(H.wizardRestartSignature(inUse, '/Opt/sdk', '/Users/me/.android/avd'), base);
+  assert.notEqual(H.wizardRestartSignature(inUse, '/Opt/sdk2', '/Users/me/.android/avd'), base);
+  assert.notEqual(H.wizardRestartSignature(inUse, '/Opt/sdk', '/Volumes/AVD'), base);
+  assert.notEqual(H.wizardRestartSignature({ ...inUse, sdkSavedPath: '/Opt/sdk' }, '/Opt/sdk', '/Users/me/.android/avd'), base);
+  assert.notEqual(H.wizardRestartSignature({ ...inUse, sdkPath: '/Opt/sdk' }, '/Opt/sdk', '/Users/me/.android/avd'), base);
+  assert.notEqual(H.wizardRestartSignature({ ...inUse, avdSavedPath: '/Volumes/AVD' }, '/Opt/sdk', '/Users/me/.android/avd'), base);
+  assert.equal(H.wizardRestartSignature(null, '', ''), H.wizardRestartSignature({}, '', ''));
+});
+
+test('wizardRestartWarningText names the folder in use and the two ways on', () => {
+  assert.equal(
+    H.wizardRestartWarningText(inUse),
+    'You have not restarted the server yet. The Android SDK would be installed in the old folder (/Library/Android/SDK). Click Restart server now, or click Next again to continue anyway.'
+  );
+});
+
+test('wizardStorageNoteText shows the warning only when a restart is pending and Next has warned', () => {
+  const warning = H.wizardRestartWarningText(inUse);
+  // Warned and pending: the warning replaces the plain restart line.
+  assert.equal(H.wizardStorageNoteText(inUse, true, false, true), warning);
+  // The rejected virtual devices folder stays in front of the warning.
+  assert.equal(H.wizardStorageNoteText({ ...inUse, avdError: 'bad folder.' }, true, false, true), 'bad folder. ' + warning);
+  // Not warned yet: the plain restart line, as before.
+  assert.equal(H.wizardStorageNoteText(inUse, true, false, false), 'Restart the server to use the new folders.');
+  assert.equal(H.wizardStorageNoteText(inUse, true, false), 'Restart the server to use the new folders.');
+  // No restart pending: no warning, even when a stale warned flag is passed.
+  assert.equal(H.wizardStorageNoteText(inUse, false, false, true), '');
+  // While restarting, the restart text wins over the warning.
+  assert.equal(H.wizardStorageNoteText(inUse, true, true, true), 'Restarting the server…');
+});
+
+test('wizardEnvWarningText names the SDK folder in use while a saved SDK folder waits for a restart, and is empty otherwise', () => {
+  const pending = { sdkPath: '/Library/Android/SDK', sdkSavedPath: '/Opt/sdk' };
+  assert.equal(
+    H.wizardEnvWarningText(pending),
+    'The server still uses /Library/Android/SDK. Restart it first (Storage step) or the SDK installs there.'
+  );
+  assert.equal(H.wizardEnvWarningText({ sdkPath: '/Opt/sdk', sdkSavedPath: '/Opt/sdk' }), '');
+  assert.equal(H.wizardEnvWarningText(inUse), '');
+  assert.equal(H.wizardEnvWarningText({ sdkPath: '/Library/Android/SDK', sdkSavedPath: '' }), '');
+  assert.equal(H.wizardEnvWarningText(null), '');
+  // A saved SDK folder with no folder in use has nothing to compare against.
+  assert.equal(H.wizardEnvWarningText({ sdkPath: '', sdkSavedPath: '/Opt/sdk' }), '');
+});
+
 // The folder in use is /Library/Android/SDK and the virtual devices folder in use is /Users/me/.android/avd.
 const inUse = { sdkPath: '/Library/Android/SDK', sdkSavedPath: '', avdPath: '/Users/me/.android/avd', avdSavedPath: '' };
 
@@ -1545,6 +1671,14 @@ test('wizardRestartNeeded: a rejected virtual devices folder never asks for a re
 test('wizardRestartNeeded: no info means no restart', () => {
   assert.equal(H.wizardRestartNeeded(null, '/Opt/sdk', ''), false);
   assert.equal(H.wizardRestartNeeded(undefined, '', ''), false);
+});
+
+test('wizardFinishDisabled: Complete setup is disabled only while a restart or a save runs', () => {
+  assert.equal(H.wizardFinishDisabled(false, false), false);
+  assert.equal(H.wizardFinishDisabled(undefined, undefined), false);
+  assert.equal(H.wizardFinishDisabled(true, false), true);
+  assert.equal(H.wizardFinishDisabled(false, true), true);
+  assert.equal(H.wizardFinishDisabled(true, true), true);
 });
 
 test('launchAgentStatusText says when the agent is missing or the state is unknown', () => {

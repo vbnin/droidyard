@@ -7,7 +7,14 @@
 - **`droidyard uninstall`.** Run `sudo droidyard uninstall` to stop the server and remove DroidYard (the app, the launch agent, the `droidyard` command, the log and the downloaded SDK). Your virtual devices and settings are kept. Add `--all` to delete the virtual devices and the data folder too, and `--yes` to skip the question. `droidyard uninstall <device> <package>` still removes an app from a device.
 - **Virtual devices folder.** In Configuration, Android SDK Settings, and in the Setup Wizard Storage step, choose where virtual devices are stored. It defaults to the DroidYard data folder. The new folder applies after Restart server, and it can only change while there are no devices. In the wizard, the Restart server now button (no confirmation, and the wizard stays on the Storage step) appears as soon as you paste a valid folder and saves the folders before restarting. Until you restart, creating or cloning a device is refused with a message and a Restart server button (in the wizard too), so a device can't land in the old folder. If the saved folder can't be used, the message says why. The wizard's SDK folder is editable too.
 
+### Fixed
+- **Upgrading over a running server.** The installer now stops an older server, including one started by hand, waits for it to exit, retries loading the launch agent, and opens the dashboard only when the new version answers. It leaves Launch at login alone when you turned it off.
+- **MDM status during enrollment.** The MDM column shows Enrolling in orange while an enrollment runs. When it ends it shows Enrolled if the enrollment succeeded and Not enrolled if it failed, even when Android already lists an owner. A stop, restart or wipe of the device returns the column to Android's own answer.
+- **Complete setup stayed greyed out.** After using Restart server now in the Setup Wizard, the Complete setup button stayed disabled. It now turns on again once the server is back.
+
 ### Changed
+- **MDM column.** The Dashboard's Management column is now MDM. It reads Enrolled in green with the enrollment profile name below it, Enrolling in orange while an enrollment runs, or Not enrolled in red.
+- **Setup Wizard order.** Storage is now step 1 and Environment step 2, so you choose the SDK and virtual devices folders (and restart if needed) before the SDK is installed. Clicking Next on Storage without restarting shows a warning, and Environment warns too while a restart is pending. The First device step's link now reads Download an image first, and the Go to the Dashboard button is gone from Review.
 - **Busy port.** If port 9001 is used by another program when DroidYard starts, it now uses the next free port and remembers it. A running DroidYard on that port is never moved.
 
 ## 1.0.0 (2026-11-27)
