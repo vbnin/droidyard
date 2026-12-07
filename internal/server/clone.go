@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"droidyard/internal/emulator"
@@ -58,6 +59,19 @@ func (m *Manager) cloneDeviceSerial(srcID, name string, randomSerial bool) (Devi
 func (m *Manager) cloneDeviceAuto(srcID, name string, randomSerial bool, autoEnroll string) (Device, error) {
 	m.allocMu.Lock()
 	defer m.allocMu.Unlock()
+
+	// Reserved before the folder check, as in createDevice (devices.go). A name
+	// the caller already reserved (batch.go, agentStartClone) is set again here.
+	// The release below drops it on success too, when the device is already in
+	// m.devices, and on failure the caller's own release is still correct.
+	m.resMu.Lock()
+	m.reservedNames[strings.ToLower(name)] = true
+	m.resMu.Unlock()
+	defer m.releaseNames(name)
+
+	if msg := m.avdFolderRefusal(); msg != "" {
+		return Device{}, httpError(http.StatusConflict, "%s", msg)
+	}
 
 	m.mu.Lock()
 	i := indexOf(m.devices, srcID)

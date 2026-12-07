@@ -157,6 +157,10 @@ type Config struct {
 	// SDKPath is the Android SDK folder to use at the next start. Empty means
 	// Root/sdk. The -sdk flag wins over it. See validSDKPath.
 	SDKPath string `json:"sdkPath"`
+	// AVDPath is the virtual devices folder to use at the next start. Empty
+	// means Root/avd. It uses the same rules as SDKPath (validSDKPath). It
+	// cannot change while devices exist.
+	AVDPath string `json:"avdPath"`
 	// TLS settings apply at the next start. Empty paths mean the managed
 	// self-signed certificate.
 	TLSEnabled        bool   `json:"tlsEnabled"`
@@ -294,6 +298,11 @@ func normalizeConfig(c Config) Config {
 		log.Printf("ignoring the saved SDK folder %q: %v", c.SDKPath, err)
 		c.SDKPath = ""
 	}
+	// A saved AVD folder that fails the text check is ignored, and logged here.
+	if err := validSDKPath(c.AVDPath); err != nil {
+		log.Printf("ignoring the saved AVD folder %q: %v", c.AVDPath, err)
+		c.AVDPath = ""
+	}
 	c.Excluded = cleanNames(c.Excluded)
 	if len(c.Excluded) > maxExcluded {
 		c.Excluded = c.Excluded[:maxExcluded]
@@ -381,7 +390,8 @@ func validPath(p string) error {
 // validSDKPath accepts "" (the default folder) or a clean absolute path of at
 // most maxSDKPathLen bytes with no control characters. It looks at the text
 // only: whether the folder exists or is a directory is checked where the path
-// is saved (checkSDKFolder) or used at startup (usableSDKDir).
+// is saved (checkFolder) or used at startup (usableSDKDir). avdPath uses
+// the same rule, so it is validated with this function too.
 func validSDKPath(p string) error {
 	switch {
 	case p == "":

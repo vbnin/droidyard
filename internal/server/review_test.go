@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,19 +38,23 @@ func TestSavedListenPortZeroIsIgnoredAndRejected(t *testing.T) {
 	}
 }
 
-func TestBusySavedListenFallsBackToDefault(t *testing.T) {
+// TestBusySavedListenMovesToNextPort: a saved address that a program other than
+// DroidYard holds moves to the next free port on the same host, and the new
+// address is saved so the CLI finds the server.
+func TestBusySavedListenMovesToNextPort(t *testing.T) {
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer busy.Close()
+	busyAddr := busy.Addr().String()
 	root := t.TempDir()
 	m, err := New(Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
-	m.cfg.Listen = busy.Addr().String()
+	m.cfg.Listen = busyAddr
 	err = m.saveLocked()
 	m.mu.Unlock()
 	if err != nil {
@@ -60,29 +65,50 @@ func TestBusySavedListenFallsBackToDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fallback := freeAddr(t) // stands in for 127.0.0.1:9001, which is not ours to bind
-	m.fallbackListen = fallback
+	// The fallback is the busy address itself, so the old saved-address fallback
+	// cannot start the server: only the move to the next port can succeed.
+	m.fallbackListen = busyAddr
 	errc := make(chan error, 1)
-	go func() { errc <- m.ListenAndServe(context.Background()) }()
-	waitForAPI(t, "http://"+fallback)
-	resp, err := http.Get("http://" + fallback + "/api/info")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { errc <- m.ListenAndServe(ctx) }()
+
+	moved := waitForListenChange(t, m, busyAddr, errc)
+	busyHost, busyPortText, err := net.SplitHostPort(busyAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyPort, _ := strconv.Atoi(busyPortText)
+	movedHost, movedPortText, err := net.SplitHostPort(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movedPort, _ := strconv.Atoi(movedPortText)
+	if movedHost != busyHost || movedPort <= busyPort || movedPort > busyPort+portFallbackSpan {
+		t.Errorf("moved to %s from %s: want the same host and a port 1 to %d above", moved, busyAddr, portFallbackSpan)
+	}
+	waitForAPI(t, "http://"+moved)
+	resp, err := http.Get("http://" + moved + "/api/info")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var info struct {
 		Listen string `json:"listen"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || info.Listen != fallback {
-		t.Errorf("info listen = %q (%v), want %q", info.Listen, err, fallback)
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || info.Listen != moved {
+		t.Errorf("info listen = %q (%v), want %q", info.Listen, err, moved)
 	}
 	_ = resp.Body.Close()
-	m.requestStop()
+	if got := savedListenIn(t, root); got != moved {
+		t.Errorf("saved listen = %q, want %q: the CLI reads this address", got, moved)
+	}
+	cancel()
 	if err := waitForReturn(t, errc); err != nil {
-		t.Fatal(err)
+		t.Errorf("ListenAndServe: %v", err)
 	}
 
 	// An explicit address that is busy is still an error.
-	explicit, err := New(Options{Root: root, Listen: busy.Addr().String()})
+	explicit, err := New(Options{Root: root, Listen: busyAddr})
 	if err != nil {
 		t.Fatal(err)
 	}

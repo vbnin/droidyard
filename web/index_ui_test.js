@@ -15,7 +15,7 @@ const END = '// --- pure helpers end ---';
 const from = html.indexOf(BEGIN);
 const to = html.indexOf(END);
 assert.ok(from >= 0 && to > from, 'pure helper markers are missing');
-const H = new Function(html.slice(from, to) + '\nreturn { fmtRemaining, fmtAgo, fmtDateTime, stopTimes, timeMs, imageVariantPill, defaultImageId, validateDeviceName, validateWholeNumber, validateCount, validateNameTemplate, isTemplateDevice, cloneSourceChoices, cloneSourceLabel, batchBody, validateListen, listenNeedsRestart, escapeHtml, imageLabel, imageVariant, parseImageId, stateBadgeText, stateClass, deviceActions, windowMenuAction, runBody, formatSizeMB, formatRamDisk, formatRamGB, formatDateTime, errorTextFor, toolVersionText, isAtBottom, tailLines, sortDevices, filterDevices, validateDeviceTags, validateDeviceNotes, tagsInUse, tagListAdd, tagSuggestions, safeLinkUrl, inlineMarkdown, renderMarkdown, helpSlug, uniqueHelpId, stripRepoOnlySections, helpSearchPattern, highlightParts, formatBytes, formatRate, performanceColour, performanceStatus, uptimeText, percentOf, parseExcluded, validateClock, formatClock, schedulerStatusText, schedulerActiveText, WIZARD_STEPS, WIZARD_DEVICE_DEFAULTS, wizardClampStep, wizardNextStep, wizardPrevStep, suggestDeviceName, validateWizardDevice, wizardCompletionBody, shouldAutoOpenWizard, wizardHostStatus, wizardToolStatus, wizardToolsReady, wizardStorageStatus, wizardDownloadChoices, nextFocusIndex, makeSeq, configFormChanged, wizardFormOverlay, shouldPoll, restartAnswered, authStatusText, securityWarnings, tlsInfoText, validateTlsFields, tlsSettingsChanged, loginErrorText, loginLockedText, isPlainHost, restartRedirectUrl, TERM_HISTORY_MAX, TERM_SCRIPT_MAX, TERM_PREVIEW_BYTES, TERM_OUT_MAX, TERM_TIMEOUT_MAX, termHistoryPush, termHistoryMove, termScriptError, termPreview, termTimeoutError, termResultLine, termResultNotes, termOutputAppend, termBlock, safeFileName, defaultPushPath, screenshotFileName, openUrlError, wipeNameMatches, splitArgs, joinArgs, osVersionWarning, ownersText, snapshotNameError, serialError, configPatchFromForm, phoneError, smsError, batteryError, geoError, enrollLinkError, ownerStatusText, byodImageWarning, BYOD_PLAY_NOTE, collapsedStateKey, readCollapsedState, writeCollapsedState, sdkPathError, sdkFieldText, sdkRestartText, launchAgentStatusText, launchAgentErrorText, activityKindLabel, activityDurationText, activityTimeText, activityStatusClass, cancelButtonLabel, withTimeout, internetCell, managementCell, channelLine, validateAgentLease, validateAgentTemplates, validateAgentTokenName, agentWarningText, agentConnectSnippets, agentTokenDetail, agentTemplateChoices, agentTemplatesSummary, enrollProfileFormError, enrollTaskView, autoEnrollPart, autoEnrollAllowed };')();
+const H = new Function(html.slice(from, to) + '\nreturn { fmtRemaining, fmtAgo, fmtDateTime, stopTimes, timeMs, imageVariantPill, defaultImageId, validateDeviceName, validateWholeNumber, validateCount, validateNameTemplate, isTemplateDevice, cloneSourceChoices, cloneSourceLabel, batchBody, validateListen, listenNeedsRestart, escapeHtml, imageLabel, imageVariant, parseImageId, stateBadgeText, stateClass, deviceActions, windowMenuAction, runBody, formatSizeMB, formatRamDisk, formatRamGB, formatDateTime, errorTextFor, toolVersionText, isAtBottom, tailLines, sortDevices, filterDevices, validateDeviceTags, validateDeviceNotes, tagsInUse, tagListAdd, tagSuggestions, safeLinkUrl, inlineMarkdown, renderMarkdown, helpSlug, uniqueHelpId, stripRepoOnlySections, helpSearchPattern, highlightParts, formatBytes, formatRate, performanceColour, performanceStatus, uptimeText, percentOf, parseExcluded, validateClock, formatClock, schedulerStatusText, schedulerActiveText, WIZARD_STEPS, WIZARD_DEVICE_DEFAULTS, wizardClampStep, wizardNextStep, wizardPrevStep, suggestDeviceName, validateWizardDevice, wizardCompletionBody, shouldAutoOpenWizard, wizardHostStatus, wizardToolStatus, wizardToolsReady, wizardStorageStatus, wizardDownloadChoices, nextFocusIndex, makeSeq, configFormChanged, wizardFormOverlay, shouldPoll, restartAnswered, authStatusText, securityWarnings, tlsInfoText, validateTlsFields, tlsSettingsChanged, loginErrorText, loginLockedText, isPlainHost, restartRedirectUrl, TERM_HISTORY_MAX, TERM_SCRIPT_MAX, TERM_PREVIEW_BYTES, TERM_OUT_MAX, TERM_TIMEOUT_MAX, termHistoryPush, termHistoryMove, termScriptError, termPreview, termTimeoutError, termResultLine, termResultNotes, termOutputAppend, termBlock, safeFileName, defaultPushPath, screenshotFileName, openUrlError, wipeNameMatches, splitArgs, joinArgs, osVersionWarning, ownersText, snapshotNameError, serialError, configPatchFromForm, phoneError, smsError, batteryError, geoError, enrollLinkError, ownerStatusText, byodImageWarning, BYOD_PLAY_NOTE, collapsedStateKey, readCollapsedState, writeCollapsedState, sdkPathError, sdkFieldText, sdkRestartText, folderPathError, avdPathError, avdFieldText, avdErrorText, avdRestartText, avdPendingNotice, storageNoteText, wizardRestartNeeded, wizardStorageNoteText, launchAgentStatusText, launchAgentErrorText, activityKindLabel, activityDurationText, activityTimeText, activityStatusClass, cancelButtonLabel, withTimeout, internetCell, managementCell, channelLine, validateAgentLease, validateAgentTemplates, validateAgentTokenName, agentWarningText, agentConnectSnippets, agentTokenDetail, agentTemplateChoices, agentTemplatesSummary, enrollProfileFormError, enrollTaskView, autoEnrollPart, autoEnrollAllowed };')();
 
 const img = 'system-images;android-35;google_apis;arm64-v8a';
 
@@ -1419,6 +1419,132 @@ test('sdkRestartText names the saved folder only when it differs from the one in
   assert.equal(H.sdkRestartText({ sdkSavedPath: '', sdkPath: '/Users/me/sdk' }), '');
   assert.equal(H.sdkRestartText({ sdkSavedPath: '/Volumes/SDK', sdkPath: '' }), '');
   assert.equal(H.sdkRestartText(null), '');
+});
+
+test('avdPathError: same rules as the SDK folder, with a virtual devices example', () => {
+  assert.equal(H.avdPathError(''), '');
+  assert.equal(H.avdPathError('   '), '');
+  assert.equal(H.avdPathError('/Volumes/Android/avd'), '');
+  assert.equal(H.avdPathError('  /Volumes/Android/avd  '), '');
+  assert.match(H.avdPathError('Volumes/avd'), /starts with \//);
+  assert.match(H.avdPathError('Volumes/avd'), /\/Volumes\/Android\/avd/);
+  assert.match(H.avdPathError('~/avd'), /starts with \//);
+  assert.match(H.avdPathError('/tmp/avd\nx'), /control characters/);
+  assert.match(H.avdPathError('/tmp/avd\u007f'), /control characters/);
+  assert.equal(H.avdPathError('/' + 'a'.repeat(399)), '');
+  assert.match(H.avdPathError('/' + 'a'.repeat(400)), /400 bytes/);
+  assert.match(H.avdPathError('/' + 'é'.repeat(200)), /400 bytes/);
+  assert.equal(H.avdPathError(null), '');
+  // The SDK folder keeps its own example in the message.
+  assert.match(H.sdkPathError('Library/Android/SDK'), /\/Library\/Android\/SDK/);
+});
+
+test('avdFieldText shows the saved virtual devices folder, else the folder in use', () => {
+  assert.equal(H.avdFieldText({ avdSavedPath: '/Volumes/AVD', avdPath: '/Users/me/avd' }), '/Volumes/AVD');
+  assert.equal(H.avdFieldText({ avdSavedPath: '', avdPath: '/Users/me/avd' }), '/Users/me/avd');
+  assert.equal(H.avdFieldText({ avdPath: '/Users/me/avd' }), '/Users/me/avd');
+  assert.equal(H.avdFieldText(null), '');
+  assert.equal(H.avdFieldText({ avdSavedPath: 7 }), '');
+});
+
+test('avdRestartText names the saved folder only when it differs from the one in use', () => {
+  assert.equal(H.avdRestartText({ avdSavedPath: '/Volumes/AVD', avdPath: '/Users/me/avd' }), 'Restart server to use /Volumes/AVD.');
+  assert.equal(H.avdRestartText({ avdSavedPath: '/Users/me/avd', avdPath: '/Users/me/avd' }), '');
+  assert.equal(H.avdRestartText({ avdSavedPath: '', avdPath: '/Users/me/avd' }), '');
+  assert.equal(H.avdRestartText({ avdSavedPath: '/Volumes/AVD', avdPath: '' }), '');
+  assert.equal(H.avdRestartText(null), '');
+});
+
+test('avdPendingNotice warns only while a saved virtual devices folder is not in use', () => {
+  const warn = 'Restart the server to use the new virtual devices folder before creating devices.';
+  assert.equal(H.avdPendingNotice({ avdSavedPath: '/Volumes/AVD', avdPath: '/Users/me/avd' }), warn);
+  assert.equal(H.avdPendingNotice({ avdSavedPath: '/Users/me/avd', avdPath: '/Users/me/avd' }), '');
+  assert.equal(H.avdPendingNotice({ avdSavedPath: '', avdPath: '/Users/me/avd' }), '');
+  assert.equal(H.avdPendingNotice({ avdSavedPath: '/Volumes/AVD', avdPath: '' }), '');
+  assert.equal(H.avdPendingNotice(null), '');
+  assert.equal(H.avdPendingNotice(undefined), '');
+});
+
+test('a rejected virtual devices folder shows its error, with no restart line', () => {
+  const err = 'The virtual devices folder /x cannot be used (not a directory). Change it in Configuration, Android SDK Settings.';
+  const saved = { avdSavedPath: '/x', avdPath: '/Users/me/avd', avdError: err };
+  assert.equal(H.avdErrorText(saved), err);
+  assert.equal(H.avdErrorText({ avdError: '' }), '');
+  assert.equal(H.avdErrorText({ avdError: '   ' }), '');
+  assert.equal(H.avdErrorText({ avdError: 7 }), '');
+  assert.equal(H.avdErrorText(null), '');
+  // The error replaces the pending notice, so the create form shows it, not a restart request.
+  assert.equal(H.avdPendingNotice(saved), err);
+  // avdRestartText says nothing while the folder is rejected: a restart cannot fix it.
+  assert.equal(H.avdRestartText(saved), '');
+  assert.equal(H.avdRestartText({ avdSavedPath: '/x', avdPath: '/Users/me/avd', avdError: '' }), 'Restart server to use /x.');
+  // The Setup Wizard note shows the error and no restart line when no restart is needed.
+  assert.equal(H.storageNoteText(saved, false), err);
+});
+
+test('storageNoteText joins the rejected-folder error and the restart line, and is empty when neither applies', () => {
+  const restartLine = 'Restart the server to use the new folders.';
+  assert.equal(H.storageNoteText({}, true), restartLine);
+  assert.equal(H.storageNoteText({}, false), '');
+  assert.equal(H.storageNoteText(null, false), '');
+  // A rejected folder plus a folder change that needs a restart: both lines, the error first.
+  assert.equal(H.storageNoteText({ avdError: 'bad folder.' }, true), 'bad folder. ' + restartLine);
+  assert.equal(H.storageNoteText({ avdError: 'bad folder.' }, false), 'bad folder.');
+});
+
+test('wizardStorageNoteText says the server is restarting while it restarts, and is storageNoteText otherwise', () => {
+  const restartLine = 'Restart the server to use the new folders.';
+  // During a restart the note replaces the restart line and any rejected-folder error.
+  assert.equal(H.wizardStorageNoteText({}, true, true), 'Restarting the server…');
+  assert.equal(H.wizardStorageNoteText({ avdError: 'bad folder.' }, true, true), 'Restarting the server…');
+  assert.equal(H.wizardStorageNoteText({}, false, true), 'Restarting the server…');
+  // Once the restart is over the note is the same as the one under the fields before it.
+  assert.equal(H.wizardStorageNoteText({}, true, false), restartLine);
+  assert.equal(H.wizardStorageNoteText({}, false, false), '');
+  assert.equal(H.wizardStorageNoteText({ avdError: 'bad folder.' }, true, false), 'bad folder. ' + restartLine);
+  assert.equal(H.wizardStorageNoteText(null, false, false), '');
+});
+
+// The folder in use is /Library/Android/SDK and the virtual devices folder in use is /Users/me/.android/avd.
+const inUse = { sdkPath: '/Library/Android/SDK', sdkSavedPath: '', avdPath: '/Users/me/.android/avd', avdSavedPath: '' };
+
+test('wizardRestartNeeded: a valid pasted folder that differs from the one in use asks for a restart', () => {
+  assert.equal(H.wizardRestartNeeded(inUse, '/Opt/sdk', '/Users/me/.android/avd'), true);
+  assert.equal(H.wizardRestartNeeded(inUse, '/Library/Android/SDK', '/Volumes/AVD'), true);
+  assert.equal(H.wizardRestartNeeded(inUse, '  /Opt/sdk  ', ''), true);
+});
+
+test('wizardRestartNeeded: a field that holds the folder in use, or the saved one, asks for nothing', () => {
+  assert.equal(H.wizardRestartNeeded(inUse, '/Library/Android/SDK', '/Users/me/.android/avd'), false);
+  assert.equal(H.wizardRestartNeeded(inUse, '  /Library/Android/SDK  ', ''), false);
+  // A save that is not in use yet: the field shows the saved folder, so the restart is still needed.
+  assert.equal(H.wizardRestartNeeded({ ...inUse, sdkSavedPath: '/Opt/sdk' }, '/Opt/sdk', ''), true);
+  // Once the saved folder is in use, nothing is pending.
+  assert.equal(H.wizardRestartNeeded({ sdkPath: '/Opt/sdk', sdkSavedPath: '/Opt/sdk' }, '/Opt/sdk', ''), false);
+});
+
+test('wizardRestartNeeded: an invalid path asks for nothing, in either field', () => {
+  assert.equal(H.wizardRestartNeeded(inUse, 'Opt/sdk', '/Users/me/.android/avd'), false);
+  assert.equal(H.wizardRestartNeeded(inUse, '/Opt/sdk', '~/avd'), false);
+  assert.equal(H.wizardRestartNeeded(inUse, '/Opt/sdk\nx', ''), false);
+  assert.equal(H.wizardRestartNeeded(inUse, '/' + 'a'.repeat(400), ''), false);
+});
+
+test('wizardRestartNeeded: an empty field means the default folder, a change only when a folder is saved', () => {
+  assert.equal(H.wizardRestartNeeded(inUse, '', ''), false);
+  assert.equal(H.wizardRestartNeeded({ ...inUse, sdkSavedPath: '/Opt/sdk' }, '', ''), true);
+  assert.equal(H.wizardRestartNeeded({ ...inUse, avdSavedPath: '/Volumes/AVD' }, '/Library/Android/SDK', ''), true);
+});
+
+test('wizardRestartNeeded: a rejected virtual devices folder never asks for a restart, but the SDK folder still does', () => {
+  const rejected = { avdError: 'The saved virtual devices folder is not usable.', avdSavedPath: '/x', avdPath: '/y', sdkPath: '/s', sdkSavedPath: '' };
+  assert.equal(H.wizardRestartNeeded(rejected, '/s', '/z'), false);
+  assert.equal(H.wizardRestartNeeded(rejected, '/t', '/z'), true);
+});
+
+test('wizardRestartNeeded: no info means no restart', () => {
+  assert.equal(H.wizardRestartNeeded(null, '/Opt/sdk', ''), false);
+  assert.equal(H.wizardRestartNeeded(undefined, '', ''), false);
 });
 
 test('launchAgentStatusText says when the agent is missing or the state is unknown', () => {

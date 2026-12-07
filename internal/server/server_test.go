@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -204,5 +206,83 @@ func TestNewCreatesRootAbsolute(t *testing.T) {
 	}
 	if !strings.HasSuffix(m.statePath, stateFileName) {
 		t.Errorf("statePath: got %q", m.statePath)
+	}
+}
+
+func TestAVDPathStartupPrecedence(t *testing.T) {
+	t.Run("default without saved folder", func(t *testing.T) {
+		root := t.TempDir()
+		m, err := New(Options{Root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(root, "avd"); m.emu.AVDHome != want {
+			t.Errorf("emu.AVDHome = %q, want %q", m.emu.AVDHome, want)
+		}
+	})
+
+	t.Run("saved folder is used and created", func(t *testing.T) {
+		root := t.TempDir()
+		saved := filepath.Join(t.TempDir(), "avd-saved")
+		saveAVDPathState(t, root, saved)
+		m, err := New(Options{Root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.emu.AVDHome != saved {
+			t.Errorf("emu.AVDHome = %q, want %q", m.emu.AVDHome, saved)
+		}
+		if info, err := os.Stat(saved); err != nil || !info.IsDir() {
+			t.Errorf("saved folder not created: %v", err)
+		}
+		// The SDK folder is not affected by avdPath.
+		if want := filepath.Join(root, "sdk"); m.sdkRoot != want {
+			t.Errorf("sdkRoot = %q, want the default %q", m.sdkRoot, want)
+		}
+	})
+}
+
+func TestAVDPathInvalidSavedValueIsIgnored(t *testing.T) {
+	var logs bytes.Buffer
+	orig := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(orig) })
+
+	// A file where the folder should be: it cannot hold AVDs.
+	fileBase := t.TempDir()
+	plainFile := filepath.Join(fileBase, "plain")
+	writeTestFile(t, plainFile, "x")
+
+	cases := []struct {
+		name      string
+		saved     string
+		wantSaved string // cfg.AVDPath after load
+		wantLog   bool   // the folder was refused and a line was logged
+	}{
+		{"relative", "avd/devices", "", true},
+		{"control character", "/tmp/a\u0001b", "", true},
+		{"too long", "/" + strings.Repeat("a", 400), "", true},
+		{"a file, not a folder", plainFile, plainFile, true},
+		{"under a file, cannot be created", filepath.Join(plainFile, "avd"), filepath.Join(plainFile, "avd"), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			root := t.TempDir()
+			saveAVDPathState(t, root, tc.saved)
+			m, err := New(Options{Root: root})
+			if err != nil {
+				t.Fatalf("New failed on a bad saved AVD folder: %v", err)
+			}
+			if want := filepath.Join(root, "avd"); m.emu.AVDHome != want {
+				t.Errorf("emu.AVDHome = %q, want the default %q", m.emu.AVDHome, want)
+			}
+			if m.cfg.AVDPath != tc.wantSaved {
+				t.Errorf("cfg.AVDPath = %q, want %q", m.cfg.AVDPath, tc.wantSaved)
+			}
+			if tc.wantLog && !strings.Contains(logs.String(), "saved AVD folder") {
+				t.Errorf("no log line for the ignored folder; log = %q", logs.String())
+			}
+		})
 	}
 }

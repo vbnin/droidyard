@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1 (2026-12-07)
+
+### Added
+- **Opens itself after install.** When the installer finishes, DroidYard starts and opens its dashboard in a new browser tab.
+- **`droidyard uninstall`.** Run `sudo droidyard uninstall` to stop the server and remove DroidYard (the app, the launch agent, the `droidyard` command, the log and the downloaded SDK). Your virtual devices and settings are kept. Add `--all` to delete the virtual devices and the data folder too, and `--yes` to skip the question. `droidyard uninstall <device> <package>` still removes an app from a device.
+- **Virtual devices folder.** In Configuration, Android SDK Settings, and in the Setup Wizard Storage step, choose where virtual devices are stored. It defaults to the DroidYard data folder. The new folder applies after Restart server, and it can only change while there are no devices. In the wizard, the Restart server now button (no confirmation, and the wizard stays on the Storage step) appears as soon as you paste a valid folder and saves the folders before restarting. Until you restart, creating or cloning a device is refused with a message and a Restart server button (in the wizard too), so a device can't land in the old folder. If the saved folder can't be used, the message says why. The wizard's SDK folder is editable too.
+
+### Changed
+- **Busy port.** If port 9001 is used by another program when DroidYard starts, it now uses the next free port and remembers it. A running DroidYard on that port is never moved.
+
 ## 1.0.0 (2026-11-27)
 
 ### Added

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Postinstall of DroidYard's PKG. Installer runs it as root after the payload is
-# laid down. It does three things and nothing else:
+# laid down. It does four things and nothing else:
 #
 #   1. Links /usr/local/bin/droidyard to the installed binary.
 #   2. Writes the logged-in user's LaunchAgent, ~/Library/LaunchAgents/
@@ -8,6 +8,10 @@
 #      (127.0.0.1:9001, data folder ~/Library/Application Support/DroidYard)
 #      and logs to ~/Library/Logs/DroidYard.log.
 #   3. Loads that agent into the user's GUI session with launchctl.
+#   4. Waits up to 20 s for the server to answer `droidyard status --json`, then
+#      runs `droidyard open` as the user in their GUI session, so a new browser
+#      tab shows the dashboard. If the server does not answer, it prints the log
+#      path. Step 4 never makes the script fail. It does not run in test mode.
 #
 # It never touches the data folder (~/Library/Application Support/DroidYard).
 # The server creates and owns that folder.
@@ -131,5 +135,34 @@ mv -f "$tmp" "$plist"
 launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$uid" "$plist" || echo "DroidYard: launchctl could not load $plist. Log in again, or run: launchctl bootstrap gui/$uid $plist" >&2
 launchctl enable "gui/$uid/$LABEL" 2>/dev/null || true
+
+# 4. Open the dashboard. RunAtLoad has started the server. This step only waits
+# for it, then runs `droidyard open` as the console user. `open` starts nothing
+# when a server already answers. Every command here may fail: the install still
+# succeeds, and the message says where the log is.
+if [ -z "$PREFIX" ]; then
+    run_as_user() {
+        if [ "$root" = 1 ]; then
+            launchctl asuser "$uid" sudo -H -u "$user" "$BIN" "$@"
+        else
+            "$BIN" "$@"
+        fi
+    }
+    ready=0
+    i=0
+    while [ "$i" -lt 20 ]; do
+        if run_as_user status --json >/dev/null 2>&1; then
+            ready=1
+            break
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    if [ "$ready" = 1 ]; then
+        run_as_user open || echo "DroidYard: the server is running, but the dashboard did not open. Run: droidyard open" >&2
+    else
+        echo "DroidYard: the server did not answer within 20 seconds. Check the log: $log" >&2
+    fi
+fi
 
 exit 0

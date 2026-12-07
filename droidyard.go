@@ -5,7 +5,7 @@ package droidyard
 import "embed"
 
 // Version is the current version. Scripts, the CLI and the UI read it.
-const Version = "1.0.0"
+const Version = "1.0.1"
 
 // Docs holds README.md and CHANGELOG.md.
 //

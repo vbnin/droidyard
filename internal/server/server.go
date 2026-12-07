@@ -11,8 +11,10 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/rand/v2"
 	"net"
@@ -98,7 +100,11 @@ type Manager struct {
 	listen  string
 	// listenSaved is true when listen came from the saved config, not from
 	// Options.Listen. Only then may ListenAndServe fall back to fallbackListen.
-	listenSaved    bool
+	listenSaved bool
+	// listenExplicit is true when listen came from Options.Listen. An explicit
+	// address is never moved: ListenAndServe only moves an address that was not
+	// requested, and only off a port held by another program.
+	listenExplicit bool
 	fallbackListen string
 	statePath      string
 	repoBaseURL    string
@@ -140,6 +146,12 @@ type Manager struct {
 	// then mu, then resMu.
 	resMu         sync.Mutex
 	reservedNames map[string]bool
+
+	// avdIgnoredPath and avdIgnoredErr are set by New when the saved AVD folder
+	// could not be used at startup, so the server runs on Root/avd. The error is
+	// the reason, such as "not a directory". Only New writes them.
+	avdIgnoredPath string
+	avdIgnoredErr  string
 
 	mu      sync.Mutex // guards cfg, devices, tasks, queue and runs
 	cfg     Config
@@ -300,6 +312,7 @@ func New(opts Options) (*Manager, error) {
 		sdkRoot:        sdkRoot,
 		root:           root,
 		listen:         listen,
+		listenExplicit: opts.Listen != "",
 		fallbackListen: defaultListen,
 		statePath:      filepath.Join(root, stateFileName),
 		repoBaseURL:    opts.RepoBaseURL,
@@ -360,6 +373,17 @@ func New(opts Options) (*Manager, error) {
 			m.emu.SDKRoot = m.sdkRoot
 		}
 	}
+	// The AVD folder is the saved avdPath, or Root/avd. A saved folder that
+	// cannot be created or read is logged and skipped, as the SDK folder is.
+	if m.cfg.AVDPath != "" {
+		if err := usableSDKDir(m.cfg.AVDPath); err != nil {
+			log.Printf("ignoring the saved AVD folder %s (%v); using %s", m.cfg.AVDPath, err, m.emu.AVDHome)
+			m.avdIgnoredPath = m.cfg.AVDPath
+			m.avdIgnoredErr = folderErrReason(err)
+		} else {
+			m.emu.AVDHome = m.cfg.AVDPath
+		}
+	}
 	if opts.Listen == "" && m.cfg.Listen != "" {
 		saved, err := checkSavedListen(m.cfg.Listen)
 		if err == nil && listenExposed(saved) && !tokenSet {
@@ -392,7 +416,22 @@ func (m *Manager) ListenAndServe(ctx context.Context) error {
 		return fmt.Errorf("https: %w", err)
 	}
 	ln, err := net.Listen("tcp", m.listen)
-	if err != nil && m.listenSaved && m.listen != m.fallbackListen {
+	// A busy port that was not requested on the command line moves to the next
+	// free port, unless a DroidYard holds it: that server is never moved, and the
+	// error stands.
+	droidYardBusy := false
+	if err != nil && !m.listenExplicit && errors.Is(err, syscall.EADDRINUSE) {
+		if isDroidYard(m.listen) {
+			droidYardBusy = true
+		} else if next, nextAddr := m.listenNextPort(); next != nil {
+			if saveErr := m.saveMovedListen(nextAddr); saveErr != nil {
+				_ = next.Close()
+				return fmt.Errorf("save the listen address %s: %w", nextAddr, saveErr)
+			}
+			ln, err = next, nil
+		}
+	}
+	if err != nil && m.listenSaved && !droidYardBusy && m.listen != m.fallbackListen {
 		// A bad saved address must not leave the server unable to start, with
 		// no way to repair it from the UI.
 		log.Printf("cannot listen on the saved address %s (%v); using %s instead. Change the listen address in Config.", m.listen, err, m.fallbackListen)
@@ -601,6 +640,16 @@ func usableSDKDir(dir string) error {
 	return err
 }
 
+// folderErrReason is the short reason in a folder error from usableSDKDir, such
+// as "not a directory" or "permission denied", without the path.
+func folderErrReason(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
 // checkSavedListen is checkListen for an address read from the saved config,
 // which must also name a real port: port 0 would bind a random one.
 func checkSavedListen(addr string) (string, error) {
@@ -632,4 +681,160 @@ func checkListen(addr string) (string, error) {
 		return "", fmt.Errorf("listen address %q: port must be 0 to 65535", addr)
 	}
 	return addr, nil
+}
+
+// portFallbackSpan is how many ports above a busy one listenNextPort tries.
+const portFallbackSpan = 50
+
+// portProbeTimeout bounds each request of the DroidYard probe.
+const portProbeTimeout = 1500 * time.Millisecond
+
+// listenNextPort tries the ports above m.listen's busy port on the same host,
+// up to portFallbackSpan, and returns the first listener it gets with its
+// address. It returns nil when no port in that range is free. The caller has
+// already checked that the occupant is not DroidYard.
+func (m *Manager) listenNextPort() (net.Listener, string) {
+	host, portText, err := net.SplitHostPort(m.listen)
+	if err != nil {
+		return nil, ""
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 {
+		return nil, ""
+	}
+	for next := port + 1; next <= port+portFallbackSpan && next <= 65535; next++ {
+		addr := net.JoinHostPort(host, strconv.Itoa(next))
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			continue
+		}
+		log.Printf("port %d is used by another program; using port %d", port, next)
+		return ln, addr
+	}
+	return nil, ""
+}
+
+// saveMovedListen makes addr the listen address and saves it to the config, so
+// the CLI, which reads the saved address from state.json, finds the server. On a
+// failed save the config keeps its old address.
+func (m *Manager) saveMovedListen(addr string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev := m.cfg.Listen
+	m.cfg.Listen = addr
+	if err := m.saveLocked(); err != nil {
+		m.cfg.Listen = prev
+		return err
+	}
+	m.listen = addr
+	m.listenSaved = true
+	return nil
+}
+
+// probeRetries is how many more HTTP-only probes isDroidYard makes after the
+// first pass finds no DroidYard. A DroidYard that holds the port but is not
+// serving yet (between net.Listen and Serve) answers within this window.
+const probeRetries = 2
+
+// probeRetryTimeout bounds each retry request. Shorter than portProbeTimeout,
+// so a silent port holder costs little time on each retry.
+const probeRetryTimeout = 700 * time.Millisecond
+
+// probeRetryDelay is the wait before each retry. A package var so tests can cut it.
+var probeRetryDelay = 500 * time.Millisecond
+
+// isDroidYard reports whether a DroidYard server answers at addr. The first pass
+// asks over plain HTTP, then over HTTPS. The HTTPS probe skips certificate
+// checks, because a DroidYard with TLS on uses a self-signed certificate and the
+// probe only asks who is answering. If that pass finds nothing, probeRetries
+// HTTP-only retries follow. It is called only when the port is busy, so the
+// retries cost time only in the conflict case. A silent holder costs about 5.4 s.
+func isDroidYard(addr string) bool {
+	addr = probeAddr(addr)
+	if probeDroidYardSchemes(addr, portProbeTimeout, "http", "https") {
+		return true
+	}
+	for attempt := 0; attempt < probeRetries; attempt++ {
+		time.Sleep(probeRetryDelay)
+		if probeDroidYardSchemes(addr, probeRetryTimeout, "http") {
+			return true
+		}
+	}
+	return false
+}
+
+// probeDroidYardSchemes probes addr over each scheme in turn, with timeout for
+// each request, and reports whether any of them answers like DroidYard.
+func probeDroidYardSchemes(addr string, timeout time.Duration, schemes ...string) bool {
+	for _, scheme := range schemes {
+		tr := &http.Transport{DisableKeepAlives: true}
+		if scheme == "https" {
+			tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+		}
+		client := &http.Client{Timeout: timeout, Transport: tr}
+		found := probeDroidYard(client, scheme+"://"+addr)
+		tr.CloseIdleConnections()
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// probeAddr maps a listen address whose host is empty or a wildcard (":9001",
+// "0.0.0.0:9001", "[::]:9001") to the loopback address on the same port. A
+// wildcard is a valid listen address but not a usable URL host. An address
+// that does not split is returned unchanged.
+func probeAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	switch host {
+	case "", "0.0.0.0", "::":
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
+}
+
+// probeDroidYard reports whether the server at base answers like DroidYard. A
+// JSON /api/info with version and root is DroidYard. A 401 is a login wall, so
+// /api/health decides instead, as cmd/droidyard's client.info does.
+func probeDroidYard(client *http.Client, base string) bool {
+	resp, err := client.Get(base + "/api/info")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return probeDroidYardHealth(client, base)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var info struct {
+		Version string `json:"version"`
+		Root    string `json:"root"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&info) != nil {
+		return false
+	}
+	return info.Version != "" && info.Root != ""
+}
+
+// probeDroidYardHealth asks GET /api/health, which needs no login.
+func probeDroidYardHealth(client *http.Client, base string) bool {
+	resp, err := client.Get(base + "/api/health")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var h struct {
+		OK      bool   `json:"ok"`
+		Version string `json:"version"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&h) != nil {
+		return false
+	}
+	return h.OK && h.Version != ""
 }

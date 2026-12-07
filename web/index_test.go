@@ -30,7 +30,7 @@ var pageIDs = []string{
 	"freeDisk", "sdkRoot", "prereqMsg", "prereqRetryBtn", "taskArea", "taskLabel", "taskPercent",
 	"taskBar", "taskFill", "taskError", "installToolsBtn", "cancelTaskBtn", "prereqActionMsg",
 	"imagesPanel", "imageCount", "refreshImagesBtn", "imagesHint", "imagesWarning", "imagesMsg", "imageRows",
-	"maxRunning", "maxRunningError", "sdkPathInput", "sdkPathError", "sdkPathHelpBtn", "sdkPathHint", "panelServer", "cfgVersion",
+	"maxRunning", "maxRunningError", "sdkPathInput", "sdkPathError", "sdkPathHelpBtn", "sdkPathHint", "avdPathInput", "avdPathError", "avdPathHelpBtn", "avdPathHint", "panelServer", "cfgVersion",
 	"serverLabel", "listen", "listenError", "listenHint", "historyDays", "historyDaysError",
 	"logPath", "logPathError", "logPathHint", "srvRestart", "srvStop", "panel-addons", "showAgentFeatures",
 	"panel-agent-access", "agentHelpBtn", "agentEnabled", "agentWarning",
@@ -57,7 +57,7 @@ var pageIDs = []string{
 	"createDeviceModal", "createDeviceSlot", "createDeviceForm", "panel-create-device", "createDeviceCancelBtn",
 	"newName", "newNameError", "newImage", "newImageError",
 	"newProfile", "newProfileError", "newRam", "newRamError", "newDisk", "newDiskError",
-	"newServerError", "newSubmitBtn", "createModeCloneBtn", "createModeImageBtn",
+	"newServerError", "avdPendingNotice", "avdPendingText", "avdPendingRestartBtn", "newSubmitBtn", "createModeCloneBtn", "createModeImageBtn",
 	"cloneSourceField", "cloneSource", "cloneSourceError", "nameTemplateHelpBtn",
 	"newCount", "newCountError", "cloneRandSerialField", "cloneRandSerial", "cloneRandSerialHelpBtn",
 	"cloneAutoEnrollField", "cloneAutoEnrollProfile", "createAutoEnrollField", "createAutoEnrollProfile",
@@ -88,7 +88,7 @@ var pageIDs = []string{
 	"wizHostStatus", "wizEmulatorDot", "wizEmulatorStatus", "wizToolsDot", "wizToolsStatus",
 	"wizTaskArea", "wizTaskLabel", "wizTaskPercent", "wizTaskBar", "wizTaskFill", "wizTaskError",
 	"wizInstallToolsBtn", "wizCancelTaskBtn", "wizActionMsg", "wizShowAgent",
-	"wizDataPath", "wizSdkPath", "wizStorageStatus",
+	"wizDataPath", "wizSdkPathInput", "wizSdkPathError", "wizAvdPathInput", "wizAvdPathError", "wizStorageStatus", "wizStorageError", "wizStorageNote", "wizStorageRestart", "wizRestartBtn",
 	"wizDevName", "wizDevNameError", "wizDevImage", "wizDevImageError", "wizDevHint",
 	"wizServerError", "wizDevStatus", "wizCreateBtn", "wizImagesLink",
 	"wizDlImage", "wizDlBtn", "wizDlError", "wizDlInstalled", "wizDlRetry",
@@ -178,6 +178,16 @@ var pureHelpers = []string{
 	"function enrollProfileFormError(",
 	"function validateWholeNumber(",
 	"function validateListen(",
+	"function folderPathError(",
+	"function sdkPathError(",
+	"function avdPathError(",
+	"function avdFieldText(",
+	"function avdRestartText(",
+	"function avdErrorText(",
+	"function avdPendingNotice(",
+	"function storageNoteText(",
+	"function wizardRestartNeeded(",
+	"function wizardStorageNoteText(",
 	"function activityKindLabel(",
 	"function activityDurationText(",
 	"function activityTimeText(",
@@ -1665,7 +1675,7 @@ func TestSdkSettingsMarkupAndWiring(t *testing.T) {
 		`<span>Active SDK folder</span>`,
 		"sdkPath: snap.sdkPath === model.sdkFieldShown ? (saved.sdkPath || '') : snap.sdkPath.trim(),",
 		"['sdkPathError', 'sdkPathInput', sdkPathError($('sdkPathInput').value)],",
-		"['maxRunning', 'sdkPathInput', 'serverLabel',",
+		"['maxRunning', 'sdkPathInput', 'avdPathInput', 'serverLabel',",
 		"return saved !== '' && active !== '' && saved !== active ? 'Restart server to use ' + saved + '.' : '';",
 	} {
 		if !strings.Contains(s, text) {
@@ -1686,6 +1696,274 @@ func TestSdkSettingsMarkupAndWiring(t *testing.T) {
 	}
 	if n := strings.Count(s, "function showSdkField("); n != 1 {
 		t.Errorf("found %d showSdkField definitions, want 1", n)
+	}
+}
+
+// TestAvdSettingsMarkupAndWiring pins the virtual devices folder: its field sits under the SDK folder, it shares
+// the SDK folder's validation, save, dirty-tracking and restart line, and the Setup Wizard storage step edits
+// both folders instead of showing them as fixed.
+func TestAvdSettingsMarkupAndWiring(t *testing.T) {
+	s := page(t)
+	for _, text := range []string{
+		`<label for="avdPathInput">Virtual devices folder<button type="button" id="avdPathHelpBtn" class="help-tip" aria-label="About the virtual devices folder" aria-expanded="false" data-help="Where virtual devices are stored. Empty uses the DroidYard data folder. Applies after Restart server. Can only change while no devices exist.">?</button></label>`,
+		`<input type="text" id="avdPathInput" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="avdPathError avdPathHint">`,
+		`<p id="avdPathHint" class="field-hint hidden"></p>`,
+		"avdPath: snap.avdPath === model.avdFieldShown ? (saved.avdPath || '') : snap.avdPath.trim(),",
+		"['avdPathError', 'avdPathInput', avdPathError($('avdPathInput').value)],",
+		"'avdPathInput', 'serverLabel'",
+		"if (model.info && avdRestartText({ avdSavedPath: c.avdPath, avdPath: model.info.avdPath })) notes.push('Restart the server to use the new virtual devices folder.');",
+		"return folderPathError(raw, '/Library/Android/SDK');",
+		"return folderPathError(raw, '/Volumes/Android/avd');",
+		`<input type="text" id="wizSdkPathInput" class="mono"`,
+		`<input type="text" id="wizAvdPathInput" class="mono"`,
+	} {
+		if !strings.Contains(s, text) {
+			t.Errorf("page is missing %q", text)
+		}
+	}
+	for _, gone := range []string{"These folders are fixed in this release", "wizSdkPath\""} {
+		if strings.Contains(s, gone) {
+			t.Errorf("page still has %q, the storage step must edit the folders", gone)
+		}
+	}
+	if !strings.Contains(s, "apiFetch('/api/config', body)") || !strings.Contains(s, "wizardSaveStorage()") {
+		t.Error("the wizard storage step must save through /api/config when Next is clicked on step 2")
+	}
+	sdk := strings.Index(s, `id="sdkPathInput"`)
+	avd := strings.Index(s, `id="avdPathInput"`)
+	maxRunning := strings.Index(s, `id="maxRunning"`)
+	if !(sdk < avd && avd < maxRunning) {
+		t.Errorf("Virtual devices folder (%d) must sit between SDK folder (%d) and Max running devices (%d)", avd, sdk, maxRunning)
+	}
+	if n := strings.Count(s, "function avdRestartText("); n != 1 {
+		t.Errorf("found %d avdRestartText definitions, want 1", n)
+	}
+}
+
+// TestAvdPendingRestartMarkupAndWiring pins the restart prompts for a saved virtual devices folder: the
+// Setup Wizard storage step and the Create Device form (Create and Clone) both offer Restart server, and
+// both use the same restart action as the Configuration pane's button.
+func TestAvdPendingRestartMarkupAndWiring(t *testing.T) {
+	s := page(t)
+	formAt := strings.Index(s, `id="createDeviceForm"`)
+	if formAt < 0 {
+		t.Fatal("createDeviceForm is missing from the markup")
+	}
+	form := s[formAt : formAt+strings.Index(s[formAt:], "</form>")]
+	notice := strings.Index(form, `id="avdPendingNotice" class="banner warn hidden" role="status"`)
+	submit := strings.Index(form, `id="newSubmitBtn"`)
+	if notice < 0 || notice > submit {
+		t.Errorf("the virtual devices folder notice must sit inside the Create Device form, above the submit button (notice %d, submit %d)", notice, submit)
+	}
+	for _, want := range []string{
+		`<span id="avdPendingText"></span>`,
+		`<button type="button" id="avdPendingRestartBtn" class="ghost">Restart server</button>`,
+		`<div id="wizStorageRestart" class="hidden"`,
+		`<button type="button" id="wizRestartBtn" class="ghost">Restart server now</button>`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	for _, want := range []string{
+		"function avdPendingNotice(info) {",
+		"return avdRestartText(info) !== '' ? 'Restart the server to use the new virtual devices folder before creating devices.' : '';",
+		"const pending = avdPendingNotice(model.info);",
+		"$('avdPendingNotice').classList.toggle('hidden', pending === '');",
+		"$('newSubmitBtn').disabled = submitting || pending !== '' ||",
+		"if (submitting || avdPendingNotice(model.info) !== '') return;",
+		"const note = wizardStorageNoteText(model.info, restart, wizard.restarting);",
+		"$('wizStorageRestart').classList.toggle('hidden', note === '');",
+		"$('wizRestartBtn').classList.toggle('hidden', !restart);",
+		"$('avdPendingRestartBtn').classList.toggle('hidden', avdRestartText(model.info) === '');",
+		"const text = avdErrorText(model.info) || avdRestartText(model.info);",
+		"$('srvRestart').addEventListener('click', e => askServerAction('restart', e.currentTarget));",
+		"$('wizRestartBtn').addEventListener('click', wizardRestartFromStorage);",
+		"$('avdPendingRestartBtn').addEventListener('click', e => askServerAction('restart', e.currentTarget));",
+		"refreshCreateForm(); // clears the pending virtual devices folder notice",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	if n := strings.Count(s, "function askServerAction("); n != 1 {
+		t.Errorf("found %d askServerAction definitions, want 1: the wizard and the form must reuse it", n)
+	}
+}
+
+// TestWizardRestartButtonSavesFirst pins the Setup Wizard restart. The note and button follow the storage fields
+// on every input and save nothing. The decision is the pure wizardRestartNeeded. The button saves the folders
+// through the same call Next uses, and only then restarts (without a confirmation).
+func TestWizardRestartButtonSavesFirst(t *testing.T) {
+	s := page(t)
+	refresh := funcBody(t, s, "function wizardRefreshStorageNote() {")
+	for _, want := range []string{
+		"const restart = wizardRestartNeeded(model.info, $('wizSdkPathInput').value, $('wizAvdPathInput').value);",
+		"const note = wizardStorageNoteText(model.info, restart, wizard.restarting);",
+		"showMsg($('wizStorageNote'), note);",
+		"$('wizStorageRestart').classList.toggle('hidden', note === '');",
+		"$('wizRestartBtn').classList.toggle('hidden', !restart);",
+	} {
+		if !strings.Contains(refresh, want) {
+			t.Errorf("wizardRefreshStorageNote is missing %q", want)
+		}
+	}
+	if strings.Contains(refresh, "apiFetch") || strings.Contains(refresh, "wizardSaveStorage") {
+		t.Error("wizardRefreshStorageNote must not save: it runs on every keystroke")
+	}
+	if want := "['wizSdkPathInput', 'wizAvdPathInput'].forEach(id => $(id).addEventListener('input', () => { wizard.storageDirty = true; wizardRefreshStorageNote(); }));"; !strings.Contains(s, want) {
+		t.Errorf("page is missing the storage input listener %q", want)
+	}
+	if fill := funcBody(t, s, "function wizardFillStorage() {"); !strings.Contains(fill, "wizardRefreshStorageNote();") {
+		t.Error("wizardFillStorage must refresh the restart note after it fills the fields")
+	}
+	if n := strings.Count(s, "function wizardRestartNeeded("); n != 1 {
+		t.Errorf("found %d wizardRestartNeeded definitions, want 1", n)
+	}
+	restart := funcBody(t, s, "async function wizardRestartFromStorage() {")
+	save := strings.Index(restart, "if (!(await wizardSaveStorage())) return;")
+	call := strings.Index(restart, "problem = await restartServerNow();")
+	if save < 0 || call < 0 {
+		t.Fatalf("wizardRestartFromStorage must save the folders and then call restartServerNow:\n%s", restart)
+	}
+	if save > call {
+		t.Errorf("wizardRestartFromStorage must save the folders (%d) before it restarts (%d)", save, call)
+	}
+	if strings.Contains(restart, "askServerAction") || strings.Contains(restart, "serverActionModal") {
+		t.Error("wizardRestartFromStorage must not open the restart confirmation: the button is the confirmation, and the modal would open behind the wizard")
+	}
+}
+
+// TestWizardRestartNeedsNoConfirmation pins the wizard restart path: restartServerNow posts the restart with no
+// modal, and the Configuration pane's confirmServerAction shares that POST. The wizard stays on the Storage step
+// with its controls locked until waitForRestart answers, then reloads the check.
+func TestWizardRestartNeedsNoConfirmation(t *testing.T) {
+	s := page(t)
+	if n := strings.Count(s, "'/api/server/restart'"); n != 1 {
+		t.Errorf("found %d '/api/server/restart' calls, want 1: postServerRestart is the only one", n)
+	}
+	post := funcBody(t, s, "async function postServerRestart() {")
+	if !strings.Contains(post, "await apiFetch('/api/server/restart', {});") || !strings.Contains(post, "$('hmeta').textContent = 'restarting…';") {
+		t.Errorf("postServerRestart must post /api/server/restart and show 'restarting…':\n%s", post)
+	}
+	now := funcBody(t, s, "async function restartServerNow() {")
+	if !strings.Contains(now, "await postServerRestart();") || !strings.Contains(now, "return waitForRestart();") {
+		t.Errorf("restartServerNow must post the restart and return the result of waitForRestart:\n%s", now)
+	}
+	for _, banned := range []string{"askServerAction", "serverActionModal", "openModal"} {
+		if strings.Contains(now, banned) {
+			t.Errorf("restartServerNow must not open a confirmation (%s found)", banned)
+		}
+	}
+	confirm := funcBody(t, s, "async function confirmServerAction() {")
+	if !strings.Contains(confirm, "await postServerRestart();") || !strings.Contains(confirm, "await apiFetch('/api/server/stop', {});") {
+		t.Errorf("confirmServerAction must share postServerRestart for the restart and keep the stop call:\n%s", confirm)
+	}
+	if strings.Contains(confirm, "apiFetch(action === 'restart'") {
+		t.Error("confirmServerAction still picks the restart or stop URL in one call: the restart must go through postServerRestart")
+	}
+
+	wait := funcBody(t, s, "async function waitForRestart() {")
+	for _, want := range []string{"return '';", "return 'The server did not answer after the restart"} {
+		if !strings.Contains(wait, want) {
+			t.Errorf("waitForRestart must return its reason for the wizard (missing %q)", want)
+		}
+	}
+	if strings.Contains(wait, "location.href = next; return;") {
+		t.Error("waitForRestart still returns without a value on the redirect path")
+	}
+
+	restart := funcBody(t, s, "async function wizardRestartFromStorage() {")
+	for _, want := range []string{
+		"if (wizard.restarting || wizard.savingStorage) return;",
+		"wizard.restarting = true;",
+		"catch (err) {",
+		"problem = 'Could not restart the server. ' + err.message;",
+		"wizard.restarting = false;",
+		"showMsg($('wizStorageError'), problem);",
+		"await loadWizardCheck();",
+	} {
+		if !strings.Contains(restart, want) {
+			t.Errorf("wizardRestartFromStorage is missing %q:\n%s", want, restart)
+		}
+	}
+	// The lock must be on before the restart starts and released only after the wait has ended.
+	on := strings.Index(restart, "wizard.restarting = true;")
+	call := strings.Index(restart, "problem = await restartServerNow();")
+	off := strings.Index(restart, "wizard.restarting = false;")
+	if !(on < call && call < off) {
+		t.Errorf("wizardRestartFromStorage must set wizard.restarting (%d) before restartServerNow (%d) and clear it (%d) after", on, call, off)
+	}
+}
+
+// TestWaitForRestartPollsWithATimeout pins the poll timeout: a hung /api/info request counts as a failed poll,
+// so the wait gives up and the wizard unlocks instead of waiting on one request forever. A 401 from the new
+// server also refreshes the create form, so the pending folder notice does not stay stale.
+func TestWaitForRestartPollsWithATimeout(t *testing.T) {
+	s := page(t)
+	wait := funcBody(t, s, "async function waitForRestart() {")
+	if !strings.Contains(wait, "await withTimeout(apiFetch('/api/info'), 3000, 'The server did not answer.');") {
+		t.Errorf("waitForRestart must wrap each /api/info poll in withTimeout(…, 3000, 'The server did not answer.'):\n%s", wait)
+	}
+	if strings.Contains(wait, "await apiFetch('/api/info');") {
+		t.Error("waitForRestart still polls /api/info without a timeout")
+	}
+	unauth := strings.Index(wait, "if (e.status === 401 && (sawFailure || eventsDropped)) {")
+	if unauth < 0 {
+		t.Fatalf("waitForRestart lost its 401 branch:\n%s", wait)
+	}
+	branch := wait[unauth:]
+	ret := strings.Index(branch, "return '';")
+	refresh := strings.Index(branch, "refreshCreateForm();")
+	if refresh < 0 || ret < 0 || refresh > ret {
+		t.Errorf("the 401 branch of waitForRestart must call refreshCreateForm() before it returns:\n%s", branch)
+	}
+	// The lock is released after the wait on every path: restartServerNow throws are caught by the caller,
+	// and wizard.restarting is cleared after that try/catch, before the check reloads and unlocks the wizard.
+	restart := funcBody(t, s, "async function wizardRestartFromStorage() {")
+	catchAt := strings.Index(restart, "catch (err) {")
+	clearAt := strings.Index(restart, "wizard.restarting = false;")
+	reload := strings.Index(restart, "await loadWizardCheck();")
+	if catchAt < 0 || clearAt < catchAt || reload < clearAt {
+		t.Errorf("wizardRestartFromStorage must clear wizard.restarting after the try/catch (%d) and before loadWizardCheck (%d):\n%s", catchAt, reload, restart)
+	}
+}
+
+// TestWizardStaysOnStorageWhileRestarting pins the controls that a wizard restart locks, and the guards that
+// keep the wizard open on the Storage step until the server answers.
+func TestWizardStaysOnStorageWhileRestarting(t *testing.T) {
+	s := page(t)
+	start := strings.Index(s, "const WIZARD_RESTART_LOCKED = [")
+	if start < 0 {
+		t.Fatal("WIZARD_RESTART_LOCKED is missing")
+	}
+	list := s[start : start+strings.Index(s[start:], "];")]
+	for _, id := range []string{"wizPrevBtn", "wizNextBtn", "wizSkipBtn", "wizClose", "wizRestartBtn", "wizSdkPathInput", "wizAvdPathInput"} {
+		if !strings.Contains(list, "'"+id+"'") {
+			t.Errorf("WIZARD_RESTART_LOCKED does not lock %s", id)
+		}
+	}
+	apply := funcBody(t, s, "function wizardApplyRestartLock() {")
+	for _, want := range []string{
+		"$(id).disabled = wizard.restarting;",
+		"$('wizFinishBtn').disabled = true;",
+		"$('wizDashboardBtn').disabled = true;",
+	} {
+		if !strings.Contains(apply, want) {
+			t.Errorf("wizardApplyRestartLock is missing %q", want)
+		}
+	}
+	if render := funcBody(t, s, "function renderWizard() {"); !strings.Contains(render, "wizardApplyRestartLock();") {
+		t.Error("renderWizard must apply the restart lock last, so no render re-enables a locked control")
+	}
+	if sel := funcBody(t, s, "function selectWizardStep(step) {"); !strings.Contains(sel, "if (wizard.restarting) return;") {
+		t.Error("selectWizardStep must not move the wizard away from the Storage step during a restart")
+	}
+	if !strings.Contains(s, "if (id === 'setupWizardModal' && wizard.restarting) return;") {
+		t.Error("closeModal must not close the wizard during a restart (Escape, the backdrop and Skip all go through it)")
+	}
+	if loadCheck := funcBody(t, s, "async function loadWizardCheck() {"); !strings.Contains(loadCheck, "renderWizard();") {
+		t.Error("loadWizardCheck must render the wizard, which refills the storage fields")
 	}
 }
 
@@ -2447,7 +2725,7 @@ func TestLaunchAtLoginIsImmediateNotSaved(t *testing.T) {
 	if !strings.Contains(s, "$('launchAtLogin').addEventListener('change', e => setLaunchAgent(e.target.checked));") {
 		t.Error("the Launch at login toggle must post on change")
 	}
-	start := strings.Index(s, "['maxRunning', 'sdkPathInput', 'serverLabel'")
+	start := strings.Index(s, "['maxRunning', 'sdkPathInput', 'avdPathInput', 'serverLabel'")
 	if start < 0 {
 		t.Fatal("the Save bar's field list is missing")
 	}
