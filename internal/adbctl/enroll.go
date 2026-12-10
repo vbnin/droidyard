@@ -76,7 +76,14 @@ const (
 	// Play services error pane.
 	enrollErrorText = "Something went wrong"
 	enrollRetryText = "Retry"
+	// enrollAdbAttempts is how many times enrollExec runs one command when adb
+	// drops the device for a moment ("device not found" and similar).
+	enrollAdbAttempts = 5
 )
+
+// enrollRetryDelay is the wait between two enrollExec attempts. Tests set it to
+// a few milliseconds.
+var enrollRetryDelay = 2 * time.Second
 
 // point is a tap position in device pixels, as adb input tap takes it.
 type point struct{ X, Y int }
@@ -573,13 +580,36 @@ func (c *Client) enrollOwners(ctx context.Context) ([]Owner, error) {
 }
 
 // enrollExec runs one shell command for the engine and returns its output.
+// When adb drops the device for a moment, the same command is tried again,
+// up to enrollAdbAttempts times in all. Other errors are returned at once.
 // The error names the command, never a link or token.
 func (c *Client) enrollExec(ctx context.Context, command string) (string, error) {
-	res, err := c.Exec(ctx, command, enrollCommandTimeout)
-	if err != nil {
-		return "", fmt.Errorf("adbctl: enroll: %s: %w", command, err)
+	var last error
+	for attempt := 1; attempt <= enrollAdbAttempts; attempt++ {
+		res, err := c.Exec(ctx, command, enrollCommandTimeout)
+		if err == nil {
+			return res.Output, nil
+		}
+		if !enrollAdbDropped(err) {
+			return "", fmt.Errorf("adbctl: enroll: %s: %w", command, err)
+		}
+		last = err
+		if attempt < enrollAdbAttempts {
+			if serr := enrollSleep(ctx, enrollRetryDelay); serr != nil {
+				return "", fmt.Errorf("adbctl: enroll: %s: %w", command, serr)
+			}
+		}
 	}
-	return res.Output, nil
+	return "", fmt.Errorf("adbctl: enroll: lost the adb connection to the device after %d tries: %s: %w", enrollAdbAttempts, command, last)
+}
+
+// enrollAdbDropped reports whether err is adb saying the device is gone for a
+// moment, as opposed to a failed command.
+func enrollAdbDropped(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") ||
+		strings.Contains(msg, "device offline") ||
+		strings.Contains(msg, "no devices/emulators found")
 }
 
 // enrollSleep waits for d, or returns early with the context error.

@@ -15,7 +15,7 @@ const END = '// --- pure helpers end ---';
 const from = html.indexOf(BEGIN);
 const to = html.indexOf(END);
 assert.ok(from >= 0 && to > from, 'pure helper markers are missing');
-const H = new Function(html.slice(from, to) + '\nreturn { fmtRemaining, fmtAgo, fmtDateTime, stopTimes, timeMs, imageVariantPill, defaultImageId, validateDeviceName, validateWholeNumber, validateCount, validateNameTemplate, isTemplateDevice, cloneSourceChoices, cloneSourceLabel, batchBody, validateListen, listenNeedsRestart, escapeHtml, imageLabel, imageVariant, parseImageId, stateBadgeText, stateClass, deviceActions, windowMenuAction, runBody, formatSizeMB, formatRamDisk, formatRamGB, formatDateTime, errorTextFor, toolVersionText, isAtBottom, tailLines, sortDevices, filterDevices, validateDeviceTags, validateDeviceNotes, tagsInUse, tagListAdd, tagSuggestions, safeLinkUrl, inlineMarkdown, renderMarkdown, helpSlug, uniqueHelpId, stripRepoOnlySections, helpSearchPattern, highlightParts, formatBytes, formatRate, performanceColour, performanceStatus, uptimeText, percentOf, parseExcluded, validateClock, formatClock, schedulerStatusText, schedulerActiveText, WIZARD_STEPS, WIZARD_DEVICE_DEFAULTS, wizardClampStep, wizardNextStep, wizardPrevStep, suggestDeviceName, validateWizardDevice, wizardCompletionBody, shouldAutoOpenWizard, wizardHostStatus, wizardToolStatus, wizardToolsReady, wizardStorageStatus, wizardDownloadChoices, nextFocusIndex, makeSeq, configFormChanged, wizardFormOverlay, shouldPoll, restartAnswered, authStatusText, securityWarnings, tlsInfoText, validateTlsFields, tlsSettingsChanged, loginErrorText, loginLockedText, isPlainHost, restartRedirectUrl, TERM_HISTORY_MAX, TERM_SCRIPT_MAX, TERM_PREVIEW_BYTES, TERM_OUT_MAX, TERM_TIMEOUT_MAX, termHistoryPush, termHistoryMove, termScriptError, termPreview, termTimeoutError, termResultLine, termResultNotes, termOutputAppend, termBlock, safeFileName, defaultPushPath, screenshotFileName, openUrlError, wipeNameMatches, splitArgs, joinArgs, osVersionWarning, ownersText, snapshotNameError, serialError, configPatchFromForm, phoneError, smsError, batteryError, geoError, enrollLinkError, ownerStatusText, byodImageWarning, BYOD_PLAY_NOTE, collapsedStateKey, readCollapsedState, writeCollapsedState, sdkPathError, sdkFieldText, sdkRestartText, folderPathError, avdPathError, avdFieldText, avdErrorText, avdRestartText, avdPendingNotice, storageNoteText, wizardRestartNeeded, wizardFinishDisabled, wizardStorageNoteText, wizardRestartWarningText, wizardNextDecision, wizardRestartSignature, wizardEnvWarningText, launchAgentStatusText, launchAgentErrorText, activityKindLabel, activityDurationText, activityTimeText, activityStatusClass, cancelButtonLabel, withTimeout, internetCell, managementCell, channelLine, validateAgentLease, validateAgentTemplates, validateAgentTokenName, agentWarningText, agentConnectSnippets, agentTokenDetail, agentTemplateChoices, agentTemplatesSummary, enrollProfileFormError, enrollTaskView, autoEnrollPart, autoEnrollAllowed };')();
+const H = new Function(html.slice(from, to) + '\nreturn { updateBannerText, fmtRemaining, fmtAgo, fmtDateTime, stopTimes, timeMs, imageVariantPill, defaultImageId, validateDeviceName, validateWholeNumber, validateCount, validateNameTemplate, isTemplateDevice, cloneSourceChoices, cloneSourceLabel, batchBody, validateListen, listenNeedsRestart, escapeHtml, imageLabel, imageVariant, parseImageId, stateBadgeText, stateClass, deviceActions, windowMenuAction, runBody, formatSizeMB, formatRamDisk, formatRamGB, formatDateTime, errorTextFor, toolVersionText, isAtBottom, tailLines, sortDevices, filterDevices, validateDeviceTags, validateDeviceNotes, tagsInUse, tagListAdd, tagSuggestions, safeLinkUrl, inlineMarkdown, renderMarkdown, helpSlug, uniqueHelpId, stripRepoOnlySections, helpSearchPattern, highlightParts, formatBytes, formatRate, performanceColour, performanceStatus, uptimeText, percentOf, parseExcluded, validateClock, formatClock, schedulerStatusText, schedulerActiveText, WIZARD_STEPS, WIZARD_DEVICE_DEFAULTS, wizardClampStep, wizardNextStep, wizardPrevStep, suggestDeviceName, validateWizardDevice, wizardCompletionBody, shouldAutoOpenWizard, wizardHostStatus, wizardToolStatus, wizardToolsReady, wizardStorageStatus, wizardDownloadChoices, nextFocusIndex, makeSeq, configFormChanged, wizardFormOverlay, updateCheckOn, disableUpdateCheckFrom, shouldPoll, restartAnswered, authStatusText, securityWarnings, tlsInfoText, validateTlsFields, tlsSettingsChanged, loginErrorText, loginLockedText, isPlainHost, restartRedirectUrl, TERM_HISTORY_MAX, TERM_SCRIPT_MAX, TERM_PREVIEW_BYTES, TERM_OUT_MAX, TERM_TIMEOUT_MAX, termHistoryPush, termHistoryMove, termScriptError, termPreview, termTimeoutError, termResultLine, termResultNotes, termOutputAppend, termBlock, safeFileName, defaultPushPath, screenshotFileName, openUrlError, wipeNameMatches, splitArgs, joinArgs, osVersionWarning, ownersText, snapshotNameError, serialError, configPatchFromForm, phoneError, smsError, batteryError, geoError, enrollLinkError, enrollLinkFrom, ownerStatusText, byodImageWarning, BYOD_PLAY_NOTE, collapsedStateKey, readCollapsedState, writeCollapsedState, sdkPathError, sdkFieldText, sdkRestartText, folderPathError, avdPathError, avdFieldText, avdErrorText, avdRestartText, avdPendingNotice, storageNoteText, wizardRestartNeeded, wizardFinishDisabled, wizardStorageNoteText, wizardRestartWarningText, wizardNextDecision, wizardRestartSignature, wizardEnvWarningText, launchAgentStatusText, launchAgentErrorText, activityKindLabel, activityDurationText, activityTimeText, activityStatusClass, cancelButtonLabel, withTimeout, internetCell, managementCell, channelLine, validateAgentLease, validateAgentTemplates, validateAgentTokenName, agentWarningText, agentConnectSnippets, agentTokenDetail, agentTemplateChoices, agentTemplatesSummary, enrollProfileFormError, enrollTaskView, autoEnrollPart, autoEnrollAllowed, pageTitle };')();
 
 const img = 'system-images;android-35;google_apis;arm64-v8a';
 
@@ -799,6 +799,12 @@ test('validateListen accepts loopback host:port and explains the rest', () => {
   assert.match(H.validateListen('example.com:9001'), /loopback/);
 });
 
+test('updateBannerText is null without an update and names the version when one is available', () => {
+  assert.equal(H.updateBannerText({ enabled: true, current: '1.0.1', latest: '1.0.2', available: false, url: '' }), null);
+  assert.equal(H.updateBannerText(null), null);
+  assert.deepEqual(H.updateBannerText({ available: true, latest: '1.0.2' }), { title: 'DroidYard update available', text: 'Version 1.0.2 is available.' });
+});
+
 test('listenNeedsRestart compares the saved address with the active one', () => {
   const info = { listen: '127.0.0.1:9001' };
   assert.equal(H.listenNeedsRestart(info, { listen: '127.0.0.1:9100' }), true);
@@ -979,9 +985,31 @@ test('configFormChanged sees an edit made after the snapshot', () => {
   assert.equal(H.configFormChanged(snap, { maxRunning: '3', dailyEnabled: false }), true);
 });
 
+test('configFormChanged sees the Check for DroidYard updates switch', () => {
+  // Switch checked (checks on) gives disableUpdateCheck false in the snapshot.
+  const snap = { disableUpdateCheck: H.disableUpdateCheckFrom(true) };
+  assert.equal(H.configFormChanged(snap, { disableUpdateCheck: false }), false);
+  // Switch unchecked (checks off) gives true, which differs from the snapshot.
+  assert.equal(H.configFormChanged(snap, { disableUpdateCheck: H.disableUpdateCheckFrom(false) }), true);
+});
+
+test('the update-check switch is on unless the server turns checks off', () => {
+  // Switch unchecked means the form sends disableUpdateCheck true.
+  assert.equal(H.disableUpdateCheckFrom(false), true);
+  assert.equal(H.disableUpdateCheckFrom(true), false);
+  // The server flag false (or missing, on an older server) shows the switch on.
+  assert.equal(H.updateCheckOn(false), true);
+  assert.equal(H.updateCheckOn(undefined), true);
+  assert.equal(H.updateCheckOn(true), false);
+  // The two directions agree on every value.
+  assert.equal(H.updateCheckOn(H.disableUpdateCheckFrom(true)), true);
+  assert.equal(H.updateCheckOn(H.disableUpdateCheckFrom(false)), false);
+});
+
 test('wizardFormOverlay keeps only fields the form shows', () => {
   const body = H.wizardCompletionBody(true, true);
   assert.deepEqual(H.wizardFormOverlay(body), { showAgentFeatures: true });
+  assert.deepEqual(H.wizardFormOverlay({ disableUpdateCheck: true }), { disableUpdateCheck: true });
   assert.deepEqual(H.wizardFormOverlay(H.wizardCompletionBody(false, false)), {});
   assert.deepEqual(H.wizardFormOverlay(null), {});
 });
@@ -1386,6 +1414,29 @@ test('enrollLinkError allows only http and https, using the openUrlError checks'
   assert.match(H.enrollLinkError('tel:+33123'), /http or https/);
   assert.match(H.enrollLinkError('ftp://example.com'), /Only http, https/);
   assert.match(H.enrollLinkError('example.com'), /Start the link with a scheme/);
+});
+
+test('enrollLinkFrom turns a bare token into the enrollment link', () => {
+  const token = 'AbC_123-xyz';
+  assert.equal(H.enrollLinkFrom(token), 'https://enterprise.google.com/android/enroll?et=AbC_123-xyz');
+  assert.equal(H.enrollLinkError(token), '');
+});
+
+test('enrollLinkFrom leaves a full enrollment link unchanged', () => {
+  const link = 'https://enterprise.google.com/android/enroll?et=AbC_123-xyz';
+  assert.equal(H.enrollLinkFrom(link), link);
+  assert.equal(H.enrollLinkError(link), '');
+});
+
+test('enrollLinkFrom trims spaces, tabs and new lines around a token', () => {
+  assert.equal(H.enrollLinkFrom('  AbC_123-xyz \t\n'), 'https://enterprise.google.com/android/enroll?et=AbC_123-xyz');
+  assert.equal(H.enrollLinkError('\n  AbC_123-xyz  '), '');
+});
+
+test('enrollLinkError still rejects a short token and text that is not a token', () => {
+  assert.match(H.enrollLinkError('abc'), /Start the link with a scheme/);
+  assert.match(H.enrollLinkError('not a token!'), /Start the link with a scheme/);
+  assert.equal(H.enrollLinkFrom('abc'), 'abc');
 });
 
 test('ownerStatusText uses ownerSummary and falls back to the owner lines', () => {
@@ -2018,4 +2069,13 @@ test('Timer and Last run: time left, age, and sort order with no value last', ()
   const late = H.stopTimes({ active: [{ device: 'a', stopAt: '2026-11-27T12:30:00Z' }, { device: 'c', stopAt: '2026-11-27T12:10:00Z' }] });
   assert.deepEqual(H.sortDevices(devices, 'timer', 'asc', late).map(d => d.name), ['c', 'a', 'b'], 'earliest stop first, no stop last');
   assert.deepEqual(H.sortDevices(devices, 'timer', 'desc', late).map(d => d.name), ['a', 'c', 'b'], 'latest stop first in desc, no stop last');
+});
+
+test('pageTitle puts the trimmed server label before the app name', () => {
+  assert.equal(H.pageTitle('My server'), 'My server \u2014 DroidYard');
+  assert.equal(H.pageTitle('  My server  '), 'My server \u2014 DroidYard');
+  assert.equal(H.pageTitle(''), 'DroidYard');
+  assert.equal(H.pageTitle('   '), 'DroidYard');
+  assert.equal(H.pageTitle(null), 'DroidYard');
+  assert.equal(H.pageTitle(undefined), 'DroidYard');
 });

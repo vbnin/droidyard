@@ -923,10 +923,12 @@ func (m *Manager) onExit(id, logPath string, pid int, exitErr error) {
 	// A run still waiting for its boot ends here: an exit before boot fails it,
 	// and a stop during boot cancels it.
 	status, errText := activityCancelled, ""
+	owned := false // the device record still has this process
 	m.updateLogged(id, func(d *Device) {
 		if d.PID != pid {
 			return
 		}
+		owned = true
 		switch d.State {
 		case DeviceStarting:
 			d.State = DeviceError
@@ -940,6 +942,11 @@ func (m *Manager) onExit(id, logPath string, pid int, exitErr error) {
 	})
 	m.markStatusStale(id)
 	m.finishRun(id, pid, status, errText)
+	if owned {
+		// The emulator is gone, so an enrollment that drives it cannot finish.
+		// Called after the update: cancelEnrollTask takes m.mu.
+		m.cancelEnrollTask(id)
+	}
 }
 
 // reconcile runs once at startup. It adopts the emulators that an earlier

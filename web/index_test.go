@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"droidyard/internal/enrollprofiles"
 )
 
 // stylesheetSHA256 pins the stylesheet copied byte for byte from Tart Oven
@@ -100,7 +102,7 @@ var pageIDs = []string{
 	"authTokenValue", "authCopyBtn", "authTokenNote", "authLogoutBtn",
 	"tlsEnabled", "tlsCertPath", "tlsCertPathError", "tlsKeyPath", "tlsKeyPathError", "tlsInfo",
 	"tlsMsg", "tlsSelfSignedBtn",
-	"launchAtLogin", "launchAtLoginStatus",
+	"launchAtLogin", "launchAtLoginStatus", "checkUpdates",
 	"authConfirmModal", "authConfirmTitle", "authConfirmText", "authConfirmError",
 	"authConfirmCancelBtn", "authConfirmBtn",
 	"loginModal", "loginTitle", "loginForm", "loginToken", "loginError", "loginBtn",
@@ -130,6 +132,7 @@ var endpoints = []string{
 	"'/api/tasks'",
 	"'/api/task/cancel'",
 	"'/api/devices'",
+	"'/api/devices/refresh'",
 	"'/api/device/create'",
 	"'/api/device/run'",
 	"'/api/device/restart'",
@@ -161,6 +164,8 @@ var endpoints = []string{
 	"'/api/server/stop'",
 	"'/api/server/launchagent'",
 	"'/api/readme'",
+	"'/api/update'",
+	"'/api/update/dismiss'",
 	"'/events'",
 	"'/api/auth/status'",
 	"'/api/auth/token'",
@@ -175,6 +180,7 @@ var endpoints = []string{
 
 // pureHelpers are the DOM-free functions in the pure helper block.
 var pureHelpers = []string{
+	"function pageTitle(",
 	"function validateDeviceName(",
 	"function enrollProfileFormError(",
 	"function validateWholeNumber(",
@@ -396,12 +402,60 @@ func TestEndpointsUsed(t *testing.T) {
 	}
 }
 
+// TestUpdateBannerWiring: the update banner is checked at startup, after each
+// reconnect and on every state event, and it is built with DOM calls, never innerHTML.
+func TestUpdateBannerWiring(t *testing.T) {
+	s := page(t)
+	if !strings.Contains(s, "async function loadUpdate() {") {
+		t.Fatal("loadUpdate is not defined")
+	}
+	calls := map[string]string{
+		"startup":     `loadPrereq\(\);\n  loadUpdate\(\);`,
+		"reconnect":   `es\.onopen = \(\) => \{[^}]*loadUpdate\(\);`,
+		"state event": `addEventListener\('state', \(\) => \{[^}]*loadUpdate\(\);`,
+	}
+	for name, pat := range calls {
+		if !regexp.MustCompile(pat).MatchString(s) {
+			t.Errorf("loadUpdate is not called on %s", name)
+		}
+	}
+	start := strings.Index(s, "function renderUpdateBanner(info) {")
+	if start < 0 {
+		t.Fatal("renderUpdateBanner is not defined")
+	}
+	end := strings.Index(s[start:], "\n}\n")
+	if end < 0 {
+		t.Fatal("renderUpdateBanner has no closing brace line")
+	}
+	body := s[start : start+end]
+	if strings.Contains(body, "innerHTML") {
+		t.Error("renderUpdateBanner must build the banner without innerHTML")
+	}
+	for _, want := range []string{"id: 'updateBanner'", "class: 'toast update-banner'"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("renderUpdateBanner does not contain %q", want)
+		}
+	}
+	// Dismiss must name the version the user saw, so the server hides only that one.
+	dismiss := regexp.MustCompile(`apiFetch\('/api/update/dismiss', \{ latest: box\.dataset\.latest \}\)`)
+	if !dismiss.MatchString(body) {
+		t.Error("the update banner close handler must POST /api/update/dismiss with latest taken from the banner it shows")
+	}
+	if strings.Contains(body, "'/api/update/dismiss', {}") {
+		t.Error("the update banner close handler must not dismiss without the version shown")
+	}
+}
+
 func TestNoExternalResources(t *testing.T) {
 	s := page(t)
+	// The enrollment link prefix is text the page sends to the device (open-url), not a request the page
+	// makes. This one line is the only https string allowed outside a data: URI.
+	allowed := "const ENROLL_LINK_PREFIX = '" + enrollprofiles.LinkPrefix + "';"
 	for _, bad := range []string{"http://", "https://", "@import", "<link rel=\"stylesheet\"", "<script src"} {
 		// The favicon and the chevrons in the copied CSS carry the SVG namespace
 		// inside data: URIs. Those are the only allowed occurrences.
 		stripped := regexp.MustCompile(`data:[^"]*"`).ReplaceAllString(s, "")
+		stripped = strings.ReplaceAll(stripped, allowed, "")
 		if strings.Contains(stripped, bad) {
 			t.Errorf("page contains %q outside a data: URI; it must make no external requests", bad)
 		}
@@ -1344,6 +1398,28 @@ func TestServerLabelIsSavedValueOnly(t *testing.T) {
 		if strings.Contains(body, gone) {
 			t.Errorf("renderServerLabel must not read %q: the header label never falls back to the host name", gone)
 		}
+	}
+}
+
+// TestServerLabelSetsPageTitle pins the browser tab title. The page starts as
+// DroidYard, and renderServerLabel sets it from the saved label so the tab
+// follows the header.
+func TestServerLabelSetsPageTitle(t *testing.T) {
+	s := page(t)
+	if !strings.Contains(s, "<title>DroidYard</title>") {
+		t.Error("the page must start with the title DroidYard")
+	}
+	start := strings.Index(s, "function renderServerLabel() {")
+	if start < 0 {
+		t.Fatal("renderServerLabel is missing")
+	}
+	end := strings.Index(s[start:], "\n}\n")
+	if end < 0 {
+		t.Fatal("renderServerLabel has no closing brace")
+	}
+	body := s[start : start+end]
+	if !strings.Contains(body, "document.title = pageTitle(label);") {
+		t.Error("renderServerLabel must set document.title from pageTitle so the tab shows the saved label")
 	}
 }
 
@@ -2662,7 +2738,7 @@ func TestEnrollmentMarkupAndGuards(t *testing.T) {
 		`id="enrollModal" class="modal hidden" role="dialog"`,
 		"Open on device</button>",
 		`<select id="enrollProfileSelect" aria-describedby="enrollProfileHint"></select>`,
-		`<h4 class="dy-section-head">Use a link instead</h4>`,
+		`<h4 class="dy-section-head">Use a link or token instead</h4>`,
 		`<button type="button" id="enrollRunBtn">Enroll</button>`,
 		`<p id="enrollRunStatus" class="banner hidden" role="status" aria-live="polite"></p>`,
 		"$('enrollRunBtn').addEventListener('click', enrollRun);",
@@ -2886,8 +2962,8 @@ func TestEnrollmentWindowUsesProfiles(t *testing.T) {
 	for _, want := range []string{
 		`<label for="enrollProfileSelect">Enrollment profile</label>`,
 		`<button type="button" id="enrollRunBtn">Enroll</button>`,
-		`<h4 class="dy-section-head">Use a link instead</h4>`,
-		`<label for="enrollLink">BYOD Enrollment link to an Android mobile management profile</label>`,
+		`<h4 class="dy-section-head">Use a link or token instead</h4>`,
+		`<label for="enrollLink">Enrollment link or token</label>`,
 	} {
 		if !strings.Contains(modal, want) {
 			t.Errorf("the Enrollment window is missing %q", want)
@@ -2974,6 +3050,39 @@ func TestLaunchAtLoginIsImmediateNotSaved(t *testing.T) {
 	list := s[start : start+strings.Index(s[start:], "]")+1]
 	if strings.Contains(list, "launchAtLogin") {
 		t.Error("the Launch at login toggle must not be in the Save bar's field list")
+	}
+}
+
+// The Check for DroidYard updates switch sits in Server Settings, is saved with the Configuration form (it is
+// tracked by the Save bar) and refreshes the update banner after a save. The server flag is inverted: the
+// switch is on when disableUpdateCheck is false.
+func TestCheckUpdatesSwitchIsSavedAndRefreshesBanner(t *testing.T) {
+	s := page(t)
+	markup := `<div class="toggle-item"><label class="radio"><span class="toggle"><input type="checkbox" id="checkUpdates"><span class="slider"></span></span> Check for DroidYard updates</label></div>`
+	if !strings.Contains(s, markup) {
+		t.Fatal("the Check for DroidYard updates switch is missing or has the wrong markup")
+	}
+	panel := s[strings.Index(s, `id="panelServer"`):strings.Index(s, `id="panel-addons"`)]
+	if !strings.Contains(panel, `id="checkUpdates"`) {
+		t.Error("the Check for DroidYard updates switch must sit in Server Settings")
+	}
+	for _, text := range []string{
+		"$('checkUpdates').checked = updateCheckOn(c.disableUpdateCheck);",
+		"if ('disableUpdateCheck' in o) { $('checkUpdates').checked = updateCheckOn(o.disableUpdateCheck); }",
+		"disableUpdateCheck: disableUpdateCheckFrom($('checkUpdates').checked),",
+		"disableUpdateCheck: snap.disableUpdateCheck,",
+		"$('checkUpdates').addEventListener('change', () => setConfigDirty(true));",
+	} {
+		if !strings.Contains(s, text) {
+			t.Errorf("update-check wiring is missing %q", text)
+		}
+	}
+	save := strings.Index(s, "async function saveConfig() {")
+	if save < 0 {
+		t.Fatal("saveConfig is missing")
+	}
+	if !strings.Contains(s[save:], "    loadScheduler();\n    loadUpdate();\n") {
+		t.Error("saveConfig must call loadUpdate after a successful save")
 	}
 }
 
@@ -3479,7 +3588,7 @@ func TestBYODEnrollmentTokenTexts(t *testing.T) {
 		`Click + Add Token to add one.`,
 		`Add one in BYOD Enrollment Tokens for EMM, under Image Management.`,
 		`(Image Management, BYOD Enrollment Tokens for EMM).`,
-		`<label for="enrollLink">BYOD Enrollment link to an Android mobile management profile</label>`,
+		`<label for="enrollLink">Enrollment link or token</label>`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the page is missing %q", want)
@@ -3493,6 +3602,59 @@ func TestBYODEnrollmentTokenTexts(t *testing.T) {
 	for _, old := range []string{"Prepare for Manager for Android", "+ Add Profile", "Save Profile", "Enrollment link from the Manager for Android"} {
 		if strings.Contains(s, old) {
 			t.Errorf("the page still says %q", old)
+		}
+	}
+}
+
+// TestEnrollLinkPrefixMatchesGo: the page builds the enrollment link from the same prefix the server uses, so the
+// two cannot drift apart. A bare token becomes the link in the page (enrollLinkFrom) with this prefix.
+func TestEnrollLinkPrefixMatchesGo(t *testing.T) {
+	s := page(t)
+	if !strings.Contains(s, enrollprofiles.LinkPrefix) {
+		t.Errorf("the page does not contain the enrollment link prefix %q", enrollprofiles.LinkPrefix)
+	}
+	if !strings.Contains(s, "const ENROLL_LINK_PREFIX = '"+enrollprofiles.LinkPrefix+"';") {
+		t.Error("ENROLL_LINK_PREFIX must be set to enrollprofiles.LinkPrefix")
+	}
+}
+
+// TestRefreshDevicesProbesAndSharesTheLoader: the Refresh button POSTs to /api/devices/refresh (which probes
+// every running device) and shows the list through the same helper as the cached load, so the two cannot drift.
+func TestRefreshDevicesProbesAndSharesTheLoader(t *testing.T) {
+	s := page(t)
+	if want := "<button type=\"button\" id=\"refreshDevicesBtn\" class=\"ghost\" title=\"Check device state, internet and MDM enrollment now\">"; !strings.Contains(s, want) {
+		t.Error("the Refresh button title must be \"Check device state, internet and MDM enrollment now\"")
+	}
+	if !strings.Contains(s, "$('refreshDevicesBtn').addEventListener('click', () => refreshDevices());") {
+		t.Error("the Refresh button click must call refreshDevices")
+	}
+	refresh := funcBody(t, s, "async function refreshDevices() {")
+	for _, want := range []string{
+		"if (devicesRefreshing) return;",
+		"btn.disabled = true;",
+		"btn.textContent = 'Refreshing…';",
+		"runDevicesLoad('/api/devices/refresh', {});",
+		"} finally {",
+		"btn.textContent = label;",
+		"btn.disabled = false;",
+	} {
+		if !strings.Contains(refresh, want) {
+			t.Errorf("refreshDevices is missing %q", want)
+		}
+	}
+	if !strings.Contains(funcBody(t, s, "async function loadDevices() {"), "runDevicesLoad('/api/devices');") {
+		t.Error("loadDevices must load the cached list through runDevicesLoad")
+	}
+	shared := funcBody(t, s, "async function runDevicesLoad(path, body) {")
+	for _, want := range []string{
+		"const gen = devicesSeq.next();",
+		"apiFetch(path, body)",
+		"if (!devicesSeq.isCurrent(gen)) return;",
+		"model.devicesError = e.message;",
+		"renderDevices();",
+	} {
+		if !strings.Contains(shared, want) {
+			t.Errorf("runDevicesLoad is missing %q", want)
 		}
 	}
 }

@@ -73,6 +73,8 @@ func (m *Manager) routeList() []route {
 		{"GET /api/server/log", m.handleServerLog},
 		{"GET /api/config", m.handleGetConfig},
 		{"POST /api/config", m.handleSetConfig},
+		{"GET /api/update", m.handleGetUpdate},
+		{"POST /api/update/dismiss", m.handleUpdateDismiss},
 		{"GET /api/history", m.handleHistory},
 		{"GET /api/scheduler", m.handleScheduler},
 		{"GET /api/setup/check", m.handleSetupCheck},
@@ -85,6 +87,7 @@ func (m *Manager) routeList() []route {
 		{"POST /api/task/cancel", m.handleTaskCancel},
 		{"GET /api/activity", m.handleActivity},
 		{"GET /api/devices", m.handleDevices},
+		{"POST /api/devices/refresh", m.handleDevicesRefresh},
 		{"GET /api/profiles", handleProfiles},
 		{"POST /api/device/create", m.handleDeviceCreate},
 		{"POST /api/device/batch", m.handleDeviceBatch},
@@ -215,32 +218,33 @@ func (m *Manager) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 
 // configPatch is the body of POST /api/config. A nil field was not sent.
 type configPatch struct {
-	MaxRunning        *int      `json:"maxRunning"`
-	ServerLabel       *string   `json:"serverLabel"`
-	Listen            *string   `json:"listen"`
-	HistoryDays       *int      `json:"historyDays"`
-	LogPath           *string   `json:"logPath"`
-	SDKPath           *string   `json:"sdkPath"`
-	AVDPath           *string   `json:"avdPath"`
-	TLSEnabled        *bool     `json:"tlsEnabled"`
-	TLSCertPath       *string   `json:"tlsCertPath"`
-	TLSKeyPath        *string   `json:"tlsKeyPath"`
-	ShowAgentFeatures *bool     `json:"showAgentFeatures"`
-	FirstRunCompleted *bool     `json:"firstRunCompleted"`
-	OperatorRole      *string   `json:"operatorRole"`
-	IntervalMinutes   *int      `json:"intervalMinutes"`
-	WindowMinutes     *int      `json:"windowMinutes"`
-	MaxConcurrent     *int      `json:"maxConcurrent"`
-	SchedulerMode     *string   `json:"schedulerMode"`
-	Excluded          *[]string `json:"excluded"`
-	DailyEnabled      *bool     `json:"dailyEnabled"`
-	DailyStart        *string   `json:"dailyStart"`
-	DailyStop         *string   `json:"dailyStop"`
-	Paused            *bool     `json:"paused"`
-	SchedulerHeadless *bool     `json:"schedulerHeadless"`
-	AgentEnabled      *bool     `json:"agentEnabled"`
-	AgentMaxLeaseMin  *int      `json:"agentMaxLeaseMin"`
-	AgentTemplates    *[]string `json:"agentTemplates"`
+	MaxRunning         *int      `json:"maxRunning"`
+	ServerLabel        *string   `json:"serverLabel"`
+	Listen             *string   `json:"listen"`
+	HistoryDays        *int      `json:"historyDays"`
+	LogPath            *string   `json:"logPath"`
+	SDKPath            *string   `json:"sdkPath"`
+	AVDPath            *string   `json:"avdPath"`
+	TLSEnabled         *bool     `json:"tlsEnabled"`
+	TLSCertPath        *string   `json:"tlsCertPath"`
+	TLSKeyPath         *string   `json:"tlsKeyPath"`
+	ShowAgentFeatures  *bool     `json:"showAgentFeatures"`
+	DisableUpdateCheck *bool     `json:"disableUpdateCheck"`
+	FirstRunCompleted  *bool     `json:"firstRunCompleted"`
+	OperatorRole       *string   `json:"operatorRole"`
+	IntervalMinutes    *int      `json:"intervalMinutes"`
+	WindowMinutes      *int      `json:"windowMinutes"`
+	MaxConcurrent      *int      `json:"maxConcurrent"`
+	SchedulerMode      *string   `json:"schedulerMode"`
+	Excluded           *[]string `json:"excluded"`
+	DailyEnabled       *bool     `json:"dailyEnabled"`
+	DailyStart         *string   `json:"dailyStart"`
+	DailyStop          *string   `json:"dailyStop"`
+	Paused             *bool     `json:"paused"`
+	SchedulerHeadless  *bool     `json:"schedulerHeadless"`
+	AgentEnabled       *bool     `json:"agentEnabled"`
+	AgentMaxLeaseMin   *int      `json:"agentMaxLeaseMin"`
+	AgentTemplates     *[]string `json:"agentTemplates"`
 }
 
 // apply merges the fields that were sent into c. Whole numbers are clamped
@@ -366,6 +370,7 @@ func (p configPatch) apply(c Config) (Config, error) {
 	}{
 		{p.TLSEnabled, &c.TLSEnabled},
 		{p.ShowAgentFeatures, &c.ShowAgentFeatures},
+		{p.DisableUpdateCheck, &c.DisableUpdateCheck},
 		{p.FirstRunCompleted, &c.FirstRunCompleted},
 		{p.DailyEnabled, &c.DailyEnabled},
 		{p.Paused, &c.Paused},
@@ -465,6 +470,10 @@ func (m *Manager) handleSetConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := m.cfg
 	m.mu.Unlock()
 	m.kickScheduler()
+	if prev.DisableUpdateCheck && !cfg.DisableUpdateCheck {
+		// Turning the check back on asks GitHub now, not at the next daily check.
+		go m.checkUpdates()
+	}
 	writeJSON(w, http.StatusOK, cfg)
 }
 
@@ -556,7 +565,22 @@ func checkFolder(field, p string) error {
 	return nil
 }
 
+// handleDevices serves GET /api/devices: the cached list, with the cached status of
+// each device. It probes nothing.
 func (m *Manager) handleDevices(w http.ResponseWriter, r *http.Request) {
+	m.writeDeviceList(w)
+}
+
+// handleDevicesRefresh serves POST /api/devices/refresh. It probes every running
+// device now, whatever its cached status says, then answers like GET /api/devices.
+// A probe that the request's context cancels is not stored.
+func (m *Manager) handleDevicesRefresh(w http.ResponseWriter, r *http.Request) {
+	m.runStatus(r.Context(), true)
+	m.writeDeviceList(w)
+}
+
+// writeDeviceList writes the device list of GET /api/devices.
+func (m *Manager) writeDeviceList(w http.ResponseWriter) {
 	m.mu.Lock()
 	devices := append([]Device{}, m.devices...)
 	// The newest StartedAt per device, open or closed runs alike. The history

@@ -28,11 +28,21 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", tmpHome)
 	os.Unsetenv("DROIDYARD_ADDR")
+	// A test server started here must not fetch the latest release from GitHub.
+	os.Setenv("DROIDYARD_NO_UPDATE_CHECK", "1")
 
 	code := m.Run()
 
 	os.RemoveAll(tmpHome)
 	os.Exit(code)
+}
+
+// TestUpdateCheckIsOffInTests fails if TestMain did not turn the update check
+// off. Without it a server started by a test could reach GitHub.
+func TestUpdateCheckIsOffInTests(t *testing.T) {
+	if os.Getenv("DROIDYARD_NO_UPDATE_CHECK") == "" {
+		t.Fatal("DROIDYARD_NO_UPDATE_CHECK is not set: a test here could reach GitHub")
+	}
 }
 
 // TestDefaultAddrIsNotTheLiveServer fails if TestMain did not move the default

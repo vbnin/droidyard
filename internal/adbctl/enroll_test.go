@@ -1236,3 +1236,83 @@ func TestEnrollReopenErrorHidesLink(t *testing.T) {
 	}
 	expectNoToken(t, reports, err)
 }
+
+// setEnrollRetryDelay sets enrollRetryDelay for one test and restores it.
+func setEnrollRetryDelay(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := enrollRetryDelay
+	enrollRetryDelay = d
+	t.Cleanup(func() { enrollRetryDelay = old })
+}
+
+// adbDroppedErr is the text adb gives when the device vanishes for a moment.
+const adbDroppedErr = "adb: device emulator-5554 not found"
+
+func TestEnrollExecRetriesDroppedDevice(t *testing.T) {
+	setEnrollRetryDelay(t, 3*time.Millisecond)
+	calls := 0
+	r := &fakeRunner{reply: func(_ context.Context, args []string) (string, error) {
+		calls++
+		if calls <= 2 {
+			return "", errors.New(adbDroppedErr)
+		}
+		return "1\n__DY_EXIT__0\n", nil
+	}}
+	c := New(r, "emulator-5554")
+
+	out, err := c.enrollExec(context.Background(), "wm size")
+	if err != nil {
+		t.Fatalf("enrollExec: %v", err)
+	}
+	if strings.TrimSpace(out) != "1" {
+		t.Errorf("output = %q, want 1", out)
+	}
+	if calls != 3 {
+		t.Errorf("adb calls = %d, want 3 (two drops, then success)", calls)
+	}
+}
+
+func TestEnrollExecGivesUpWhenDeviceStaysGone(t *testing.T) {
+	setEnrollRetryDelay(t, 3*time.Millisecond)
+	calls := 0
+	r := &fakeRunner{reply: func(context.Context, []string) (string, error) {
+		calls++
+		return "", errors.New(adbDroppedErr)
+	}}
+	c := New(r, "emulator-5554")
+
+	_, err := c.enrollExec(context.Background(), "wm size")
+	if err == nil {
+		t.Fatal("enrollExec returned no error, want the lost connection")
+	}
+	if !strings.HasPrefix(err.Error(), "adbctl: enroll: lost the adb connection to the device") {
+		t.Errorf("err = %q, want the lost connection prefix", err)
+	}
+	if !strings.Contains(err.Error(), "wm size") || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("err = %q, want the command and the last adb error", err)
+	}
+	if calls != enrollAdbAttempts {
+		t.Errorf("adb calls = %d, want %d", calls, enrollAdbAttempts)
+	}
+}
+
+func TestEnrollExecOtherErrorIsNotRetried(t *testing.T) {
+	setEnrollRetryDelay(t, 3*time.Millisecond)
+	calls := 0
+	r := &fakeRunner{reply: func(context.Context, []string) (string, error) {
+		calls++
+		return "", errors.New("adb: permission denied")
+	}}
+	c := New(r, "emulator-5554")
+
+	_, err := c.enrollExec(context.Background(), "wm size")
+	if err == nil {
+		t.Fatal("enrollExec returned no error")
+	}
+	if strings.Contains(err.Error(), "lost the adb connection") {
+		t.Errorf("err = %q, a non-retryable error must not say the connection was lost", err)
+	}
+	if calls != 1 {
+		t.Errorf("adb calls = %d, want 1", calls)
+	}
+}
