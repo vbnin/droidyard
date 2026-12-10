@@ -1472,6 +1472,7 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
       <p id="listenHint" class="field-hint hidden"></p>
       <div class="toggle-group toggle-group-only dy-toggle-gap">
         <div class="toggle-item"><label class="radio"><span class="toggle"><input type="checkbox" id="launchAtLogin" disabled aria-describedby="launchAtLoginStatus"><span class="slider"></span></span> Launch at login</label><small id="launchAtLoginStatus" class="muted" role="status">Checking…</small></div>
+        <div class="toggle-item"><label class="radio"><span class="toggle"><input type="checkbox" id="checkUpdates"><span class="slider"></span></span> Check for DroidYard updates</label></div>
       </div>
       <details class="advanced">
         <summary>Advanced</summary>
@@ -3267,13 +3268,22 @@ function configFormChanged(before, after) {
 // CONFIG_FORM_KEYS lists the config fields the Configuration form shows.
 // wizardFormOverlay picks the fields of a config patch that the Configuration form shows, so the
 // page can write them into the form when it holds unsaved edits.
-const CONFIG_FORM_KEYS = ['maxRunning', 'serverLabel', 'listen', 'historyDays', 'logPath', 'tlsEnabled', 'tlsCertPath', 'tlsKeyPath', 'showAgentFeatures', 'agentEnabled', 'agentMaxLeaseMin', 'agentTemplates', 'intervalMinutes', 'windowMinutes', 'maxConcurrent', 'schedulerMode', 'schedulerHeadless', 'excluded', 'dailyEnabled', 'dailyStart', 'dailyStop'];
+const CONFIG_FORM_KEYS = ['maxRunning', 'serverLabel', 'listen', 'historyDays', 'logPath', 'tlsEnabled', 'tlsCertPath', 'tlsKeyPath', 'showAgentFeatures', 'disableUpdateCheck', 'agentEnabled', 'agentMaxLeaseMin', 'agentTemplates', 'intervalMinutes', 'windowMinutes', 'maxConcurrent', 'schedulerMode', 'schedulerHeadless', 'excluded', 'dailyEnabled', 'dailyStart', 'dailyStop'];
 function wizardFormOverlay(body) {
   const out = {};
   CONFIG_FORM_KEYS.forEach(k => {
     if (body && Object.prototype.hasOwnProperty.call(body, k)) out[k] = body[k];
   });
   return out;
+}
+
+// updateCheckOn and disableUpdateCheckFrom convert between the server flag disableUpdateCheck (true = checks off)
+// and the Check for DroidYard updates switch (on = checks on). A server that does not send the flag counts as on.
+function updateCheckOn(disableUpdateCheck) {
+  return disableUpdateCheck !== true;
+}
+function disableUpdateCheckFrom(checked) {
+  return checked !== true;
 }
 
 // shouldPoll: background polls pause while the tab is hidden.
@@ -3865,6 +3875,12 @@ function enrollTaskView(t) {
   return { text: t.state === 'queued' ? step + ' (queued)' : step, tone: '' };
 }
 
+// updateBannerText gives the title and text of the update banner, or null when no update is available.
+function updateBannerText(info) {
+  if (!info || !info.available) return null;
+  return { title: 'DroidYard update available', text: 'Version ' + String(info.latest || '') + ' is available.' };
+}
+
 // --- pure helpers end ---
 
 // ================= DOM =================
@@ -4105,6 +4121,7 @@ function connectEvents() {
     loadTasks();
     loadDevices();
     loadScheduler();
+    loadUpdate();
   };
   es.onerror = () => {
     eventsDropped = true;
@@ -4115,6 +4132,7 @@ function connectEvents() {
     loadDevices();
     loadPrereq();
     loadScheduler();
+    loadUpdate();
     if (activeTab === 'logs') loadHistory();
     scheduleActivityRefresh();
   });
@@ -4684,6 +4702,37 @@ function toast(title, text, type) {
   box.append(close, el('b', { text: title }), document.createTextNode(text));
   $('toasts').appendChild(box);
   setTimeout(() => box.remove(), type === 'bad' ? 12000 : 6000);
+}
+
+// loadUpdate asks the server whether a newer DroidYard is out. A failed check is ignored.
+async function loadUpdate() {
+  let info;
+  try { info = await apiFetch('/api/update'); } catch (e) { return; }
+  renderUpdateBanner(info);
+}
+
+// renderUpdateBanner keeps one update banner in the toast area while an update is available.
+// Text is set with textContent, never as HTML. A click on the banner opens the release page, https only.
+// The close button hides the banner and tells the server to keep it hidden for the version shown in it.
+function renderUpdateBanner(info) {
+  const text = updateBannerText(info);
+  const existing = document.getElementById('updateBanner'); // built at runtime, so not a $() lookup
+  const latest = String(info && info.latest || '');
+  if (!text) { if (existing) existing.remove(); return; }
+  if (existing && existing.dataset.latest === latest) return;
+  if (existing) existing.remove();
+  const url = String(info.url || '');
+  let box = null;
+  const close = el('button', { type: 'button', class: 'close-btn', text: '×', 'aria-label': 'Dismiss', on: { click: ev => {
+    ev.stopPropagation();
+    box.remove();
+    apiFetch('/api/update/dismiss', { latest: box.dataset.latest }).catch(() => {});
+  } } });
+  box = el('div', { id: 'updateBanner', class: 'toast update-banner', role: 'status', 'data-latest': latest, on: { click: () => {
+    if (/^https:\/\//.test(url)) window.open(url, '_blank', 'noopener');
+  } } }, [close, el('b', { text: text.title }), document.createTextNode(text.text), el('br'),
+    el('span', { class: 'update-link', text: 'View release →' })]);
+  $('toasts').prepend(box);
 }
 
 // installImage starts an install from the Images tab or from wizard step 3. A failure shows in both places.
@@ -7582,6 +7631,7 @@ function fillConfigForm(c) {
   renderScheduler();
   $('showAgentFeatures').checked = c.showAgentFeatures === true;
   applyAgentVisibility(c.showAgentFeatures === true);
+  $('checkUpdates').checked = updateCheckOn(c.disableUpdateCheck);
   $('agentEnabled').checked = c.agentEnabled === true;
   $('agentMaxLeaseMin').value = String(c.agentMaxLeaseMin || 60);
   setAgentTemplates(c.agentTemplates || []);
@@ -7599,6 +7649,7 @@ function applyFormOverlay(o) {
   if ('tlsKeyPath' in o) { $('tlsKeyPath').value = o.tlsKeyPath || ''; }
   syncTlsFields();
   if ('showAgentFeatures' in o) { $('showAgentFeatures').checked = o.showAgentFeatures === true; applyAgentVisibility(o.showAgentFeatures === true); }
+  if ('disableUpdateCheck' in o) { $('checkUpdates').checked = updateCheckOn(o.disableUpdateCheck); }
   if ('agentEnabled' in o) { $('agentEnabled').checked = o.agentEnabled === true; renderAgentAccess(); }
   if ('agentMaxLeaseMin' in o) { $('agentMaxLeaseMin').value = String(o.agentMaxLeaseMin); }
   if ('agentTemplates' in o) { setAgentTemplates(o.agentTemplates || []); }
@@ -7621,6 +7672,7 @@ function readConfigForm() {
     tlsCertPath: $('tlsCertPath').value,
     tlsKeyPath: $('tlsKeyPath').value,
     showAgentFeatures: $('showAgentFeatures').checked,
+    disableUpdateCheck: disableUpdateCheckFrom($('checkUpdates').checked),
     agentEnabled: $('agentEnabled').checked,
     agentMaxLeaseMin: $('agentMaxLeaseMin').value,
     agentTemplates: agentTemplatesSelected.slice(),
@@ -7704,6 +7756,7 @@ async function saveConfig() {
       tlsCertPath: snap.tlsCertPath.trim(),
       tlsKeyPath: snap.tlsKeyPath.trim(),
       showAgentFeatures: snap.showAgentFeatures,
+      disableUpdateCheck: snap.disableUpdateCheck,
       agentEnabled: snap.agentEnabled,
       agentMaxLeaseMin: Number(snap.agentMaxLeaseMin),
       agentTemplates: snap.agentTemplates,
@@ -7726,6 +7779,7 @@ async function saveConfig() {
       setConfigDirty(false);
     }
     loadScheduler();
+    loadUpdate();
     status.className = 'muted';
     const notes = [];
     if (listenNeedsRestart(model.info, c)) notes.push('Restart the server to apply the new address.');
@@ -8886,6 +8940,7 @@ function init() {
   $('dailyEnabled').addEventListener('change', () => { syncDailyInputs(); setConfigDirty(true); });
   $('schedPauseBtn').addEventListener('click', toggleScheduler);
   $('showAgentFeatures').addEventListener('change', () => setConfigDirty(true));
+  $('checkUpdates').addEventListener('change', () => setConfigDirty(true));
   $('agentEnabled').addEventListener('change', () => { renderAgentAccess(); setConfigDirty(true); });
   $('agentTemplatesBtn').addEventListener('click', e => {
     e.stopPropagation();
@@ -8950,6 +9005,7 @@ function init() {
     });
   }, 1000);
   loadPrereq();
+  loadUpdate();
   loadImages();
   loadProfiles();
   loadDevices();

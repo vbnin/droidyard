@@ -175,6 +175,9 @@ type Config struct {
 	ShowAgentFeatures bool   `json:"showAgentFeatures"`
 	FirstRunCompleted bool   `json:"firstRunCompleted"`
 	OperatorRole      string `json:"operatorRole"`
+	// DisableUpdateCheck turns off the update check. False (the default)
+	// means checks are on. Old state files decode to false.
+	DisableUpdateCheck bool `json:"disableUpdateCheck"`
 
 	// Device scheduler. Nothing reads these yet.
 	IntervalMinutes int      `json:"intervalMinutes"`

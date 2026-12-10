@@ -33,6 +33,7 @@ import (
 	"droidyard/internal/enrollprofiles"
 	"droidyard/internal/perf"
 	"droidyard/internal/sdk"
+	"droidyard/internal/update"
 )
 
 const (
@@ -179,6 +180,16 @@ type Manager struct {
 	// shorten both.
 	statusEvery  time.Duration
 	statusMaxAge time.Duration
+
+	// The update check (updatecheck.go). updateLatest is the newest release tag
+	// seen and updateDismissed the tag the user dismissed. updateMu guards both.
+	// updateBusy is true while a check is fetching, so two checks never overlap.
+	// releaseFetcher is nil in production, which means defaultReleaseFetcher.
+	updateMu        sync.Mutex
+	updateLatest    string
+	updateDismissed string
+	updateBusy      atomic.Bool
+	releaseFetcher  update.ReleaseFetcher
 
 	stopOnce sync.Once
 	stopCh   chan struct{} // closed to ask ListenAndServe to shut down
@@ -479,10 +490,10 @@ func (m *Manager) ListenAndServe(ctx context.Context) error {
 	defer stopSampler()
 	m.sampler.Start(samplerCtx)
 	m.perfHistory.Start(samplerCtx)
-	// loopsDone closes when the scheduler, the status loop and the lease checker
-	// have all returned.
+	// loopsDone closes when the scheduler, the status loop, the lease checker
+	// and the update check have all returned.
 	var loops sync.WaitGroup
-	loops.Add(3)
+	loops.Add(4)
 	go func() {
 		defer loops.Done()
 		m.schedulerLoop(samplerCtx)
@@ -494,6 +505,10 @@ func (m *Manager) ListenAndServe(ctx context.Context) error {
 	go func() {
 		defer loops.Done()
 		m.leaseLoop(samplerCtx)
+	}()
+	go func() {
+		defer loops.Done()
+		m.updateLoop(samplerCtx)
 	}()
 	loopsDone := make(chan struct{})
 	go func() {

@@ -4,6 +4,7 @@
 
 ### Added
 - **Enroll with a token.** In a device's Enrollment window, the link field under "Use a link or token instead" now accepts a bare enrollment token as well as a full link. A token is turned into the Google enrollment link for you, the same way the BYOD Enrollment Tokens list does.
+- **Update check.** DroidYard now checks the GitHub releases feed at start and every 24 hours. When a newer version exists, a banner offers a link to the release page, and you can dismiss it. Switch the check off under Server Settings with Check for DroidYard updates.
 - **Server name in the tab title.** When a server label is set in Configuration, the browser tab reads "My server — DroidYard". Without a label it stays "DroidYard".
 
 ### Fixed

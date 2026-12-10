@@ -102,7 +102,7 @@ var pageIDs = []string{
 	"authTokenValue", "authCopyBtn", "authTokenNote", "authLogoutBtn",
 	"tlsEnabled", "tlsCertPath", "tlsCertPathError", "tlsKeyPath", "tlsKeyPathError", "tlsInfo",
 	"tlsMsg", "tlsSelfSignedBtn",
-	"launchAtLogin", "launchAtLoginStatus",
+	"launchAtLogin", "launchAtLoginStatus", "checkUpdates",
 	"authConfirmModal", "authConfirmTitle", "authConfirmText", "authConfirmError",
 	"authConfirmCancelBtn", "authConfirmBtn",
 	"loginModal", "loginTitle", "loginForm", "loginToken", "loginError", "loginBtn",
@@ -164,6 +164,8 @@ var endpoints = []string{
 	"'/api/server/stop'",
 	"'/api/server/launchagent'",
 	"'/api/readme'",
+	"'/api/update'",
+	"'/api/update/dismiss'",
 	"'/events'",
 	"'/api/auth/status'",
 	"'/api/auth/token'",
@@ -397,6 +399,50 @@ func TestEndpointsUsed(t *testing.T) {
 		if !strings.Contains(s, ev) {
 			t.Errorf("page does not handle SSE event: %s", ev)
 		}
+	}
+}
+
+// TestUpdateBannerWiring: the update banner is checked at startup, after each
+// reconnect and on every state event, and it is built with DOM calls, never innerHTML.
+func TestUpdateBannerWiring(t *testing.T) {
+	s := page(t)
+	if !strings.Contains(s, "async function loadUpdate() {") {
+		t.Fatal("loadUpdate is not defined")
+	}
+	calls := map[string]string{
+		"startup":     `loadPrereq\(\);\n  loadUpdate\(\);`,
+		"reconnect":   `es\.onopen = \(\) => \{[^}]*loadUpdate\(\);`,
+		"state event": `addEventListener\('state', \(\) => \{[^}]*loadUpdate\(\);`,
+	}
+	for name, pat := range calls {
+		if !regexp.MustCompile(pat).MatchString(s) {
+			t.Errorf("loadUpdate is not called on %s", name)
+		}
+	}
+	start := strings.Index(s, "function renderUpdateBanner(info) {")
+	if start < 0 {
+		t.Fatal("renderUpdateBanner is not defined")
+	}
+	end := strings.Index(s[start:], "\n}\n")
+	if end < 0 {
+		t.Fatal("renderUpdateBanner has no closing brace line")
+	}
+	body := s[start : start+end]
+	if strings.Contains(body, "innerHTML") {
+		t.Error("renderUpdateBanner must build the banner without innerHTML")
+	}
+	for _, want := range []string{"id: 'updateBanner'", "class: 'toast update-banner'"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("renderUpdateBanner does not contain %q", want)
+		}
+	}
+	// Dismiss must name the version the user saw, so the server hides only that one.
+	dismiss := regexp.MustCompile(`apiFetch\('/api/update/dismiss', \{ latest: box\.dataset\.latest \}\)`)
+	if !dismiss.MatchString(body) {
+		t.Error("the update banner close handler must POST /api/update/dismiss with latest taken from the banner it shows")
+	}
+	if strings.Contains(body, "'/api/update/dismiss', {}") {
+		t.Error("the update banner close handler must not dismiss without the version shown")
 	}
 }
 
@@ -3004,6 +3050,39 @@ func TestLaunchAtLoginIsImmediateNotSaved(t *testing.T) {
 	list := s[start : start+strings.Index(s[start:], "]")+1]
 	if strings.Contains(list, "launchAtLogin") {
 		t.Error("the Launch at login toggle must not be in the Save bar's field list")
+	}
+}
+
+// The Check for DroidYard updates switch sits in Server Settings, is saved with the Configuration form (it is
+// tracked by the Save bar) and refreshes the update banner after a save. The server flag is inverted: the
+// switch is on when disableUpdateCheck is false.
+func TestCheckUpdatesSwitchIsSavedAndRefreshesBanner(t *testing.T) {
+	s := page(t)
+	markup := `<div class="toggle-item"><label class="radio"><span class="toggle"><input type="checkbox" id="checkUpdates"><span class="slider"></span></span> Check for DroidYard updates</label></div>`
+	if !strings.Contains(s, markup) {
+		t.Fatal("the Check for DroidYard updates switch is missing or has the wrong markup")
+	}
+	panel := s[strings.Index(s, `id="panelServer"`):strings.Index(s, `id="panel-addons"`)]
+	if !strings.Contains(panel, `id="checkUpdates"`) {
+		t.Error("the Check for DroidYard updates switch must sit in Server Settings")
+	}
+	for _, text := range []string{
+		"$('checkUpdates').checked = updateCheckOn(c.disableUpdateCheck);",
+		"if ('disableUpdateCheck' in o) { $('checkUpdates').checked = updateCheckOn(o.disableUpdateCheck); }",
+		"disableUpdateCheck: disableUpdateCheckFrom($('checkUpdates').checked),",
+		"disableUpdateCheck: snap.disableUpdateCheck,",
+		"$('checkUpdates').addEventListener('change', () => setConfigDirty(true));",
+	} {
+		if !strings.Contains(s, text) {
+			t.Errorf("update-check wiring is missing %q", text)
+		}
+	}
+	save := strings.Index(s, "async function saveConfig() {")
+	if save < 0 {
+		t.Fatal("saveConfig is missing")
+	}
+	if !strings.Contains(s[save:], "    loadScheduler();\n    loadUpdate();\n") {
+		t.Error("saveConfig must call loadUpdate after a successful save")
 	}
 }
 
