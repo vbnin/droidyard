@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.2 (2026-12-10)
+
+### Added
+- **Enroll with a token.** In a device's Enrollment window, the link field under "Use a link or token instead" now accepts a bare enrollment token as well as a full link. A token is turned into the Google enrollment link for you, the same way the BYOD Enrollment Tokens list does.
+- **Server name in the tab title.** When a server label is set in Configuration, the browser tab reads "My server — DroidYard". Without a label it stays "DroidYard".
+
+### Fixed
+- **Refresh checks the devices.** The Refresh button on the Dashboard now asks every running device for its internet and MDM status right away, instead of only reloading the last known values. A device you enrolled by hand now shows Enrolled after Refresh, even if an earlier enrollment attempt on it had failed. Before, that needed a restart of the device.
+- **Enrollment survives a short adb drop.** If adb briefly loses the device during an enrollment (the error "device 'emulator-5554' not found"), the enrollment retries for about 8 seconds. If the device stays gone, the error now says it lost the adb connection to the device.
+- **Enrollment stops when the emulator exits.** If the emulator quits on its own during an enrollment, the enrollment is cancelled instead of failing later with a raw adb error.
+
 ## 1.0.1 (2026-12-07)
 
 ### Added

@@ -4,7 +4,7 @@ DroidYard is a local web console and command line tool for creating and managing
 
 DroidYard runs on macOS and manages Android emulators.
 
-Current release: **1.0.1** · [Changelog](CHANGELOG.md)
+Current release: **1.0.2** · [Changelog](CHANGELOG.md)
 
 <p align="center">
   <img src="assets/screenshots/dashboard.png" alt="DroidYard dashboard" width="900">
@@ -27,13 +27,13 @@ DroidYard manages devices on one Mac. There is no multi-host mode.
 
 ### 1. Install DroidYard
 
-Download `DroidYard-1.0.1.pkg` from the [release page](https://github.com/vbnin/droidyard/releases).
+Download `DroidYard-1.0.2.pkg` from the [release page](https://github.com/vbnin/droidyard/releases).
 
 Open the package in Finder or install it from Terminal:
 
 ```sh
 cd "$HOME/Downloads"
-sudo installer -pkg "./DroidYard-1.0.1.pkg" -target /
+sudo installer -pkg "./DroidYard-1.0.2.pkg" -target /
 ```
 
 The package installs:

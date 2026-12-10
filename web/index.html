@@ -1078,7 +1078,7 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
         <div class="dy-toolbar">
           <button type="button" id="createDeviceBtn">+ Create Device</button>
           <button type="button" id="schedPauseBtn" class="pause" disabled><span id="schedIconPlay" class="hidden" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.8v10.4a.6.6 0 0 0 .9.5l8.2-5.2a.6.6 0 0 0 0-1L5.4 2.3a.6.6 0 0 0-.9.5z" fill="currentColor"/></svg></span><span id="schedIconPause" class="hidden" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.5" y="2.5" width="3.2" height="11" rx="0.8" fill="currentColor"/><rect x="9.3" y="2.5" width="3.2" height="11" rx="0.8" fill="currentColor"/></svg></span> <span id="schedLabel">Scheduler…</span></button>
-          <button type="button" id="refreshDevicesBtn" class="ghost" title="Reload the device list from the server">⟳ Refresh</button>
+          <button type="button" id="refreshDevicesBtn" class="ghost" title="Check device state, internet and MDM enrollment now">⟳ Refresh</button>
           <button type="button" id="runningOnlyBtn" class="ghost" aria-pressed="false">Show All</button>
           <input type="text" id="deviceSearch" placeholder="Search devices…" autocomplete="off" aria-label="Search devices">
         </div>
@@ -1689,9 +1689,9 @@ body:has(#termModal:not(.hidden)) #actionModal { z-index: 1100; }
         <button type="button" id="enrollRunBtn">Enroll</button>
       </div>
       <p id="enrollRunStatus" class="banner hidden" role="status" aria-live="polite"></p>
-      <h4 class="dy-section-head">Use a link instead</h4>
+      <h4 class="dy-section-head">Use a link or token instead</h4>
       <div class="field">
-        <label for="enrollLink">BYOD Enrollment link to an Android mobile management profile</label>
+        <label for="enrollLink">Enrollment link or token</label>
         <input type="text" id="enrollLink" spellcheck="false" autocapitalize="off" autocomplete="off">
       </div>
       <div class="dy-enroll-row">
@@ -2296,6 +2296,13 @@ const STATE_TEXT = { stopped: 'Stopped', starting: 'Starting', running: 'Running
 const STATE_ORDER = { running: 0, starting: 1, stopping: 2, stopped: 3, error: 4 };
 const SORT_KEYS = ['name', 'state', 'port', 'image', 'profile', 'serial', 'internet', 'management', 'timer', 'lastRun'];
 const PRESSURE_TEXT = { normal: 'Normal', warning: 'Warning', critical: 'Critical' };
+
+// pageTitle is the browser tab title: the saved server label, trimmed, then the app name.
+// The em dash is an escape so the page source has no literal em dash (D-7).
+function pageTitle(label) {
+  const name = label ? String(label).trim() : '';
+  return name ? name + ' \u2014 DroidYard' : 'DroidYard';
+}
 
 // validateDeviceName returns "" for a valid name, otherwise the message to show.
 function validateDeviceName(name, existingNames) {
@@ -3536,10 +3543,21 @@ function ownerStatusText(info) {
 }
 
 // ---- Enrollment: Manager for Android checks (node-tested) ----
-// enrollLinkError accepts only http and https links from the Manager for Android profile. The shared checks
-// (a scheme, the 2048 byte limit) come from openUrlError.
+// ENROLL_LINK_PREFIX starts every enrollment link. It must equal enrollprofiles.LinkPrefix in Go (web/index_test.go checks it).
+const ENROLL_LINK_PREFIX = 'https://enterprise.google.com/android/enroll?et=';
+
+// enrollLinkFrom returns the link to open. A bare token (the same rule as checkToken in Go) becomes the full link.
+// Anything else is returned trimmed, so a full link stays as it is and other text still gets the old error.
+function enrollLinkFrom(text) {
+  const value = String(text == null ? '' : text).trim();
+  if (/^[A-Za-z0-9_-]{8,128}$/.test(value)) return ENROLL_LINK_PREFIX + encodeURIComponent(value);
+  return value;
+}
+
+// enrollLinkError accepts only http and https links from the Manager for Android profile, or a bare token that
+// becomes one. The shared checks (a scheme, the 2048 byte limit) come from openUrlError.
 function enrollLinkError(text) {
-  const url = String(text == null ? '' : text).trim();
+  const url = enrollLinkFrom(text);
   const problem = openUrlError(url);
   if (problem) return problem;
   return /^https?:/i.test(url) ? '' : 'Use an http or https link from the Manager for Android profile.';
@@ -4128,11 +4146,13 @@ async function loadPerformance() {
 }
 
 // renderServerLabel shows the saved server label in the header, trimmed, or nothing.
+// It also sets the browser tab title (pageTitle).
 // The Mac's host name is never used here.
 function renderServerLabel() {
   const label = model.config && model.config.serverLabel ? String(model.config.serverLabel).trim() : '';
   $('serverLabelDisplay').textContent = label;
   $('serverLabelDisplay').classList.toggle('hidden', !label);
+  document.title = pageTitle(label);
 }
 
 function renderHost() {
@@ -4701,10 +4721,37 @@ async function loadProfiles() {
 }
 
 const devicesSeq = makeSeq();
+let devicesRefreshing = false;
+
+// loadDevices shows the cached device list (GET /api/devices).
 async function loadDevices() {
+  await runDevicesLoad('/api/devices');
+}
+
+// refreshDevices asks the server to probe every running device now (POST /api/devices/refresh),
+// then shows the list it returns. A second click while one runs is ignored.
+async function refreshDevices() {
+  if (devicesRefreshing) return;
+  const btn = $('refreshDevicesBtn');
+  const label = btn.textContent;
+  devicesRefreshing = true;
+  btn.disabled = true;
+  btn.textContent = 'Refreshing…';
+  try {
+    await runDevicesLoad('/api/devices/refresh', {});
+  } finally {
+    devicesRefreshing = false;
+    btn.textContent = label;
+    btn.disabled = false;
+  }
+}
+
+// runDevicesLoad sends a GET, or a POST when body is given, and shows the device list it returns.
+// A failure is shown in the table. Both loaders share it, so they cannot drift apart.
+async function runDevicesLoad(path, body) {
   const gen = devicesSeq.next();
   try {
-    const r = await apiFetch('/api/devices');
+    const r = await apiFetch(path, body);
     if (!devicesSeq.isCurrent(gen)) return;
     model.devices = (r && r.devices) || [];
     model.devicesError = '';
@@ -5970,7 +6017,7 @@ async function enrollOpenLink() {
   const d = enrollDevice;
   if (!d || enrollBusy.profile) return;
   if (d.state !== 'running') { enrollLine('enrollProfileStatus', 'Start the device first.', true); return; }
-  const url = $('enrollLink').value.trim();
+  const url = enrollLinkFrom($('enrollLink').value);
   const problem = enrollLinkError(url);
   if (problem) { enrollLine('enrollProfileStatus', problem, true); $('enrollLink').focus(); return; }
   const gen = enrollGen;
@@ -7266,6 +7313,7 @@ async function wizardSaveStorage() {
   try {
     const c = await apiFetch('/api/config', body);
     model.config = c;
+    renderServerLabel();
     if (!model.configDirty) fillConfigForm(c);
     // Only clear the edit flag when nothing was typed while the save ran.
     if ($('wizSdkPathInput').value === sdkRaw && $('wizAvdPathInput').value === avdRaw) wizard.storageDirty = false;
@@ -8790,7 +8838,7 @@ function init() {
 
   $('createDeviceBtn').addEventListener('click', e => openCreateDeviceModal(e.currentTarget));
   $('emptyCreateBtn').addEventListener('click', e => openCreateDeviceModal(e.currentTarget));
-  $('refreshDevicesBtn').addEventListener('click', () => loadDevices());
+  $('refreshDevicesBtn').addEventListener('click', () => refreshDevices());
   $('runningOnlyBtn').addEventListener('click', () => { model.runningOnly = !model.runningOnly; renderDevices(); });
   $('deviceSearch').addEventListener('input', () => renderDevices());
   $('deviceScroll').addEventListener('scroll', () => { closeRowMenus(); updateVmScrollHints(); });

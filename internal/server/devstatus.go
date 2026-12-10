@@ -143,13 +143,31 @@ func (m *Manager) setStatusLocked(id string, s deviceStatus) {
 // storeProbe caches a probe of statusTick, as setStatus does, unless an enrollment
 // of the device started or ended after the probe started. Such a probe is older
 // than that enrollment, so the cached entry stays. It returns whether it stored s.
-func (m *Manager) storeProbe(id string, s deviceStatus) bool {
+// A forced probe (runStatus with force) also clears a failed enrollment overlay of
+// the device, in the same lock as the store, and returns whether it did.
+func (m *Manager) storeProbe(id string, s deviceStatus, force bool) (stored, cleared bool) {
 	m.statusMu.Lock()
 	defer m.statusMu.Unlock()
 	if m.enrollMark[id] > s.probedAt {
-		return false
+		return false, false
 	}
 	m.setStatusLocked(id, s)
+	if force {
+		cleared = m.clearFailedOverlayLocked(id)
+	}
+	return true, cleared
+}
+
+// clearFailedOverlayLocked drops the failed enrollment overlay of device id. An
+// enrolling overlay stays, because an enrollment may be running. It returns true
+// when it dropped one. The caller holds statusMu.
+func (m *Manager) clearFailedOverlayLocked(id string) bool {
+	s, ok := m.statuses[id]
+	if !ok || s.overlay.state != overlayFailed {
+		return false
+	}
+	s.overlay = enrollOverlay{}
+	m.statuses[id] = s
 	return true
 }
 
@@ -270,6 +288,14 @@ func (m *Manager) statusLoop(ctx context.Context) {
 // of probes already running are not stored: the server is stopping, or a caller
 // no longer wants them.
 func (m *Manager) statusTick(ctx context.Context) {
+	m.runStatus(ctx, false)
+}
+
+// runStatus is statusTick with a choice. With force, every running device that
+// has a port is probed, whatever its cached status says, and a stored probe clears
+// the failed enrollment overlay of its device. statusTick never clears that overlay,
+// so a failed enrollment keeps showing until a stop, a start or a forced refresh.
+func (m *Manager) runStatus(ctx context.Context, force bool) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -291,7 +317,7 @@ func (m *Manager) statusTick(ctx context.Context) {
 		if d.Port == 0 {
 			continue
 		}
-		if s, ok := m.getStatus(d.ID); ok && !s.Stale && s.Internet != internetUnknown &&
+		if s, ok := m.getStatus(d.ID); !force && ok && !s.Stale && s.Internet != internetUnknown &&
 			s.Management != managementUnknown && now.Sub(s.CheckedAt) <= m.statusMaxAge {
 			continue
 		}
@@ -317,12 +343,13 @@ func (m *Manager) statusTick(ctx context.Context) {
 	var unmanaged []probeRef
 	for i, d := range due {
 		prev, had := m.getStatus(d.ID)
-		if !m.storeProbe(d.ID, fresh[i]) {
+		stored, cleared := m.storeProbe(d.ID, fresh[i], force)
+		if !stored {
 			// An enrollment of the device started or ended while this probe ran.
 			// The probe is older than it, so it is dropped, and the next tick probes again.
 			continue
 		}
-		if !had || !sameStatus(prev, fresh[i]) {
+		if cleared || !had || !sameStatus(prev, fresh[i]) {
 			changed = true
 		}
 		if fresh[i].Management == managementNone {

@@ -85,6 +85,7 @@ func (m *Manager) routeList() []route {
 		{"POST /api/task/cancel", m.handleTaskCancel},
 		{"GET /api/activity", m.handleActivity},
 		{"GET /api/devices", m.handleDevices},
+		{"POST /api/devices/refresh", m.handleDevicesRefresh},
 		{"GET /api/profiles", handleProfiles},
 		{"POST /api/device/create", m.handleDeviceCreate},
 		{"POST /api/device/batch", m.handleDeviceBatch},
@@ -556,7 +557,22 @@ func checkFolder(field, p string) error {
 	return nil
 }
 
+// handleDevices serves GET /api/devices: the cached list, with the cached status of
+// each device. It probes nothing.
 func (m *Manager) handleDevices(w http.ResponseWriter, r *http.Request) {
+	m.writeDeviceList(w)
+}
+
+// handleDevicesRefresh serves POST /api/devices/refresh. It probes every running
+// device now, whatever its cached status says, then answers like GET /api/devices.
+// A probe that the request's context cancels is not stored.
+func (m *Manager) handleDevicesRefresh(w http.ResponseWriter, r *http.Request) {
+	m.runStatus(r.Context(), true)
+	m.writeDeviceList(w)
+}
+
+// writeDeviceList writes the device list of GET /api/devices.
+func (m *Manager) writeDeviceList(w http.ResponseWriter) {
 	m.mu.Lock()
 	devices := append([]Device{}, m.devices...)
 	// The newest StartedAt per device, open or closed runs alike. The history
